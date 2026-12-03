@@ -1,0 +1,76 @@
+import dotenv from 'dotenv';
+
+dotenv.config();
+
+const VALID_NODE_ENVS = new Set(['development', 'test', 'production']);
+
+/**
+ * Validates and normalizes environment configuration.
+ * Throws a descriptive error if required values are missing or invalid.
+ *
+ * @param {Record<string, string | undefined>} sourceEnv
+ * @returns {Readonly<{nodeEnv: string, port: number, mongodbUri: string, corsOrigin: string | string[]}>}
+ */
+export function validateEnv(sourceEnv = process.env) {
+  const nodeEnv = sourceEnv.NODE_ENV || 'development';
+  if (!VALID_NODE_ENVS.has(nodeEnv)) {
+    throw new Error(
+      `Invalid NODE_ENV "${nodeEnv}". Expected one of: ${Array.from(VALID_NODE_ENVS).join(', ')}.`
+    );
+  }
+
+  const rawPort = sourceEnv.PORT ?? '5000';
+  const port = Number(rawPort);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`Invalid PORT "${rawPort}". Expected an integer between 1 and 65535.`);
+  }
+
+  const mongodbUri = sourceEnv.MONGODB_URI?.trim();
+  if (!mongodbUri) {
+    throw new Error('Missing required environment variable: MONGODB_URI.');
+  }
+  if (!mongodbUri.startsWith('mongodb://') && !mongodbUri.startsWith('mongodb+srv://')) {
+    throw new Error('Invalid MONGODB_URI format. Must start with "mongodb://" or "mongodb+srv://".');
+  }
+
+  const rawCorsOrigin = sourceEnv.CORS_ORIGIN?.trim();
+  let corsOrigin = '*';
+  if (rawCorsOrigin && rawCorsOrigin !== '*') {
+    const origins = rawCorsOrigin
+      .split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean);
+    if (origins.length === 0) {
+      throw new Error('Invalid CORS_ORIGIN. Provide "*" or a comma-separated list of origins.');
+    }
+    corsOrigin = origins.length === 1 ? origins[0] : origins;
+  }
+
+  const jwtSecret = sourceEnv.JWT_SECRET?.trim();
+  if (!jwtSecret) {
+    throw new Error('Missing required environment variable: JWT_SECRET.');
+  }
+  if (jwtSecret.length < 32) {
+    throw new Error('Invalid JWT_SECRET. Must be at least 32 characters long.');
+  }
+
+  const jwtExpiresIn = sourceEnv.JWT_EXPIRES_IN?.trim() || '1d';
+
+  return Object.freeze({
+    nodeEnv,
+    port,
+    mongodbUri,
+    corsOrigin,
+    jwtSecret,
+    jwtExpiresIn,
+  });
+}
+
+/**
+ * Loads .env (already triggered on import) and returns validated config.
+ *
+ * @returns {Readonly<{nodeEnv: string, port: number, mongodbUri: string, corsOrigin: string | string[]}>}
+ */
+export function loadEnv() {
+  return validateEnv(process.env);
+}
