@@ -13,6 +13,7 @@ import inventoryRoutes from './routes/inventory.routes.js';
 import supplierRoutes from './routes/supplier.routes.js';
 import purchaseOrderRoutes from './routes/purchaseOrder.routes.js';
 import productionRoutes from './routes/production.routes.js';
+import attendanceRoutes from './routes/attendance.routes.js';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware.js';
 
 /**
@@ -57,6 +58,7 @@ export function createApp({
   app.use('/api/suppliers', supplierRoutes);
   app.use('/api/purchase-orders', purchaseOrderRoutes);
   app.use('/api/production', productionRoutes);
+  app.use('/api/attendance', attendanceRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
