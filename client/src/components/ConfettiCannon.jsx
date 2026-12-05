@@ -31,14 +31,23 @@ export function fireConfetti({ originX = 0.5, originY = 0.6, preset = 'realistic
   const ox = w * originX
   const oy = h * originY
 
-  const makeBurst = (count, spreadDeg, startVelocity, decay, scalar = 1) => {
+  const makeBurst = (
+    count,
+    spreadDeg,
+    startVelocity,
+    decay,
+    scalar = 1,
+    centerAngleDeg = -90,
+    startX = ox,
+    startY = oy
+  ) => {
     const out = []
     for (let i = 0; i < count; i += 1) {
-      const angle = ((-90 + (Math.random() - 0.5) * spreadDeg) * Math.PI) / 180
+      const angle = ((centerAngleDeg + (Math.random() - 0.5) * spreadDeg) * Math.PI) / 180
       const speed = startVelocity * (0.55 + Math.random() * 0.65)
       out.push({
-        x: ox,
-        y: oy,
+        x: startX,
+        y: startY,
         vx: Math.cos(angle) * speed,
         vy: Math.sin(angle) * speed,
         w: (6 + Math.random() * 5) * scalar,
@@ -55,18 +64,23 @@ export function fireConfetti({ originX = 0.5, originY = 0.6, preset = 'realistic
   }
 
   const particles =
-    preset === 'realistic'
+    preset === 'side-cannons'
       ? [
-          ...makeBurst(34, 28, 17, 0.92, 0.95),
-          ...makeBurst(42, 62, 14, 0.935, 1.05),
-          ...makeBurst(36, 105, 11, 0.945, 0.9),
-          ...makeBurst(20, 130, 8, 0.955, 1.15),
+          ...makeBurst(45, 52, 19, 0.935, 1.0, -45, 0, h * 0.68),
+          ...makeBurst(45, 52, 19, 0.935, 1.0, -135, w, h * 0.68),
         ]
-      : [
-          ...makeBurst(28, 36, 15, 0.93),
-          ...makeBurst(34, 72, 12, 0.94),
-          ...makeBurst(24, 110, 9, 0.95),
-        ]
+      : preset === 'realistic'
+        ? [
+            ...makeBurst(34, 28, 17, 0.92, 0.95),
+            ...makeBurst(42, 62, 14, 0.935, 1.05),
+            ...makeBurst(36, 105, 11, 0.945, 0.9),
+            ...makeBurst(20, 130, 8, 0.955, 1.15),
+          ]
+        : [
+            ...makeBurst(28, 36, 15, 0.93),
+            ...makeBurst(34, 72, 12, 0.94),
+            ...makeBurst(24, 110, 9, 0.95),
+          ]
 
   let raf = 0
   const tick = () => {

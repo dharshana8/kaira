@@ -309,7 +309,7 @@ export default function ArtisansPage() {
         approvalGreeting: greeting,
       })
       if (isApprove) {
-        fireConfetti({ preset: 'realistic', originX: 0.5, originY: 0.5 })
+        fireConfetti({ preset: 'side-cannons' })
       }
       setNotice(
         isApprove
@@ -342,7 +342,7 @@ export default function ArtisansPage() {
         greeting,
       })
       if (action === 'APPROVE') {
-        fireConfetti({ preset: 'realistic', originX: 0.5, originY: 0.5 })
+        fireConfetti({ preset: 'side-cannons' })
       }
       setNotice(
         data?.message ||
@@ -613,9 +613,9 @@ export default function ArtisansPage() {
                   Enter a user&apos;s Gmail / email and a greeting message to approve or deny access.
                 </p>
               </div>
-              <ConfettiTrigger variant="outline" confetti={{ preset: 'realistic' }}>
+              <ConfettiTrigger variant="outline" confetti={{ preset: 'side-cannons' }}>
                 <SparklesIcon size={16} />
-                Realistic burst
+                Fire side cannons
               </ConfettiTrigger>
             </div>
 

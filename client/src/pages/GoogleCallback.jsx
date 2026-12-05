@@ -33,7 +33,7 @@ export default function GoogleCallback() {
     completeGoogleCallback({ code, state })
       .then((res) => {
         if (res?.pendingApproval) {
-          fireConfetti({ preset: 'realistic', originX: 0.5, originY: 0.5 })
+          fireConfetti({ preset: 'side-cannons' })
           setPendingInfo({
             email: res.user?.email,
             message:
@@ -42,7 +42,7 @@ export default function GoogleCallback() {
           })
           return
         }
-        fireConfetti({ preset: 'realistic', originX: 0.5, originY: 0.55 })
+        fireConfetti({ preset: 'side-cannons' })
         navigate('/overview', { replace: true })
       })
       .catch((err) => {
@@ -71,11 +71,11 @@ export default function GoogleCallback() {
             <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
               <ConfettiTrigger
                 variant="outline"
-                confetti={{ preset: 'realistic' }}
+                confetti={{ preset: 'side-cannons' }}
                 className="kt-gcb-outline"
               >
                 <SparklesIcon size={16} />
-                Realistic burst
+                Fire side cannons
               </ConfettiTrigger>
               <Link to="/login" className="kt-gcb-link">
                 Return to sign in

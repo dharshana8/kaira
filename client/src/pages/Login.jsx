@@ -74,7 +74,7 @@ export default function Login() {
       } else {
         await loginWithPassword({ email, password })
       }
-      fireConfetti({ preset: 'realistic', originX: 0.5, originY: 0.55 })
+      fireConfetti({ preset: 'side-cannons' })
       navigate(fromPath, { replace: true })
     } catch (err) {
       const msg =
