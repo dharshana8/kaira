@@ -162,7 +162,7 @@ export default function AttendancePage() {
         experienceYears: Number(onboardingForm.experienceYears || 0),
       })
       setArtisanProfile(data?.data?.artisan || null)
-      setNotice('Artisan profile completed! You can now check in to your shift.')
+      setNotice('Profile submitted! Waiting for Super Admin / Cluster Manager approval before check-in.')
     } catch (err) {
       setError(extractErrorMessage(err, 'Failed to complete artisan profile.'))
     } finally {
@@ -351,7 +351,14 @@ export default function AttendancePage() {
         </div>
       )}
 
-      {isArtisan && artisanProfile && (
+      {isArtisan && artisanProfile && artisanProfile.employmentStatus !== 'ACTIVE' && (
+        <AlertBanner
+          tone="info"
+          message={`Your Artisan profile (${artisanProfile.artisanCode} · ${artisanProfile.cluster?.clusterName || 'Cluster'}) is currently ${artisanProfile.employmentStatus}. A Super Admin or Cluster Manager must activate your account in Artisans & Clusters before you can check in.`}
+        />
+      )}
+
+      {isArtisan && artisanProfile && artisanProfile.employmentStatus === 'ACTIVE' && (
         <div className="kt-card" style={{ marginBottom: 18 }}>
           <p className="kt-card-title">Live Shift Console</p>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
@@ -597,7 +604,14 @@ export default function AttendancePage() {
         </div>
       )}
 
-      {isArtisan && artisanProfile && (
+      {isArtisan && artisanProfile && artisanProfile.employmentStatus !== 'ACTIVE' && (
+        <AlertBanner
+          tone="info"
+          message={`Your Artisan profile (${artisanProfile.artisanCode} · ${artisanProfile.cluster?.clusterName || 'Cluster'}) is currently ${artisanProfile.employmentStatus}. A Super Admin or Cluster Manager must activate your account in Artisans & Clusters before you can check in.`}
+        />
+      )}
+
+      {isArtisan && artisanProfile && artisanProfile.employmentStatus === 'ACTIVE' && (
                       <td>
                         {r.approvalStatus !== 'CORRECTION_REQUESTED' && (
                           <button

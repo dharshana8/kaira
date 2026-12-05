@@ -458,7 +458,7 @@ export async function completeMyArtisanProfile(payload, requester) {
     address: address.trim(),
     skills: Array.isArray(skills) ? skills : [],
     experienceYears: Number(experienceYears || 0),
-    employmentStatus: 'ACTIVE',
+    employmentStatus: 'INACTIVE',
   });
 
   return Artisan.findById(created._id)

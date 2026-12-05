@@ -389,6 +389,15 @@ export default function ArtisansPage() {
                         {canManage && (
                           <td>
                             <div className="kt-actions">
+                              {a.employmentStatus === 'INACTIVE' && (
+                                <button
+                                  type="button"
+                                  className="kt-btn kt-btn-brass kt-btn-sm"
+                                  onClick={() => handleArtisanStatusChange(a._id, 'ACTIVE')}
+                                >
+                                  Approve
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 className="kt-btn kt-btn-secondary kt-btn-sm"
