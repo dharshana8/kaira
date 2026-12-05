@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
+import { SparklesIcon } from 'lucide-react'
 import api from '../api/client.js'
+import { ConfettiTrigger, fireConfetti } from '../components/ConfettiCannon.jsx'
 import {
   AlertBanner,
   EmptyState,
@@ -64,6 +66,11 @@ export default function ArtisansPage() {
   // User Approvals state (SUPER_ADMIN)
   const [usersList, setUsersList] = useState([])
   const [usersLoading, setUsersLoading] = useState(false)
+  const [reviewEmail, setReviewEmail] = useState('')
+  const [reviewGreeting, setReviewGreeting] = useState(
+    'Vanakkam! Welcome to Kottravai Cluster. Your account is approved.'
+  )
+  const [reviewSubmitting, setReviewSubmitting] = useState(false)
 
   // Artisan Modal
   const [artisanModal, setArtisanModal] = useState(false)
@@ -286,17 +293,69 @@ export default function ArtisansPage() {
     }
   }
 
-  const handleToggleUserActive = async (targetUser) => {
+  const handleUserApprovalDecision = async (targetUser, action) => {
     setError('')
     try {
-      const nextActive = !targetUser.isActive
-      await api.patch(`/auth/users/${targetUser._id}/status`, { isActive: nextActive })
+      const isApprove = action === 'APPROVE'
+      const greeting =
+        reviewGreeting.trim() ||
+        (isApprove
+          ? 'Vanakkam! Welcome to Kottravai Cluster. Your account is approved.'
+          : 'Your access request was denied by an administrator.')
+
+      await api.patch(`/auth/users/${targetUser._id}/status`, {
+        isActive: isApprove,
+        approvalStatus: isApprove ? 'APPROVED' : 'DENIED',
+        approvalGreeting: greeting,
+      })
+      if (isApprove) {
+        fireConfetti({ preset: 'realistic', originX: 0.5, originY: 0.5 })
+      }
       setNotice(
-        `User "${targetUser.email}" ${nextActive ? 'approved and activated' : 'deactivated'}.`
+        isApprove
+          ? `Approved "${targetUser.email}" — Greeting: "${greeting}"`
+          : `Denied "${targetUser.email}".`
       )
       loadUsers()
     } catch (err) {
       setError(extractErrorMessage(err, 'Failed to update user approval status.'))
+    }
+  }
+
+  const handleReviewByEmail = async (action) => {
+    if (!reviewEmail.trim()) {
+      setError('Please enter an email address to approve or deny.')
+      return
+    }
+    setReviewSubmitting(true)
+    setError('')
+    try {
+      const greeting =
+        reviewGreeting.trim() ||
+        (action === 'APPROVE'
+          ? 'Vanakkam! Welcome to Kottravai Cluster. Your account is approved.'
+          : 'Your access request was denied by an administrator.')
+
+      const { data } = await api.post('/auth/users/review-email', {
+        email: reviewEmail.trim(),
+        action,
+        greeting,
+      })
+      if (action === 'APPROVE') {
+        fireConfetti({ preset: 'realistic', originX: 0.5, originY: 0.5 })
+      }
+      setNotice(
+        data?.message ||
+          (action === 'APPROVE'
+            ? `Approved ${reviewEmail.trim()} with greeting.`
+            : `Denied ${reviewEmail.trim()}.`)
+      )
+      setReviewEmail('')
+      loadUsers()
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to process email approval.'))
+    } finally {
+      setReviewSubmitting(false)
     }
   }
 
@@ -537,6 +596,73 @@ export default function ArtisansPage() {
         </>
       ) : (
         <>
+          <div className="kt-card" style={{ marginBottom: 16 }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+                marginBottom: 12,
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1rem' }}>Approve or Deny Login by Email</h3>
+                <p className="kt-cell-sub" style={{ margin: '4px 0 0' }}>
+                  Enter a user&apos;s Gmail / email and a greeting message to approve or deny access.
+                </p>
+              </div>
+              <ConfettiTrigger variant="outline" confetti={{ preset: 'realistic' }}>
+                <SparklesIcon size={16} />
+                Realistic burst
+              </ConfettiTrigger>
+            </div>
+
+            <div className="kt-form-grid" style={{ alignItems: 'end' }}>
+              <div className="kt-field">
+                <label>User Email *</label>
+                <input
+                  type="email"
+                  className="kt-input"
+                  placeholder="artisan@gmail.com"
+                  value={reviewEmail}
+                  onChange={(e) => setReviewEmail(e.target.value)}
+                />
+              </div>
+              <div className="kt-field">
+                <label>Greeting / Decision Message</label>
+                <input
+                  type="text"
+                  className="kt-input"
+                  placeholder="Vanakkam! Welcome to Kottravai Cluster."
+                  value={reviewGreeting}
+                  onChange={(e) => setReviewGreeting(e.target.value)}
+                />
+              </div>
+              <div className="kt-actions" style={{ paddingBottom: 2 }}>
+                <button
+                  type="button"
+                  className="kt-btn kt-btn-brass"
+                  disabled={reviewSubmitting}
+                  onClick={() => handleReviewByEmail('APPROVE')}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                >
+                  <SparklesIcon size={15} />
+                  {reviewSubmitting ? 'Saving…' : 'Approve with Greeting'}
+                </button>
+                <button
+                  type="button"
+                  className="kt-btn kt-btn-secondary"
+                  disabled={reviewSubmitting}
+                  onClick={() => handleReviewByEmail('DENY')}
+                >
+                  Deny
+                </button>
+              </div>
+            </div>
+          </div>
+
           {usersLoading ? (
             <div className="kt-card">Loading user approvals…</div>
           ) : usersList.length === 0 ? (
@@ -552,51 +678,72 @@ export default function ArtisansPage() {
                     <th>User</th>
                     <th>Auth Provider</th>
                     <th>Role</th>
-                    <th>Signed Up</th>
+                    <th>Greeting / Note</th>
                     <th>Status</th>
                     <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {usersList.map((u) => (
-                    <tr key={u._id}>
-                      <td>
-                        <span className="kt-cell-main">{u.name}</span>
-                        <span className="kt-cell-sub">{u.email}</span>
-                      </td>
-                      <td>
-                        <span className="kt-mono">{(u.authProvider || 'LOCAL').toUpperCase()}</span>
-                      </td>
-                      <td>{u.role}</td>
-                      <td>{formatDate(u.createdAt)}</td>
-                      <td>
-                        <StatusBadge value={u.isActive ? 'ACTIVE' : 'INACTIVE'} />
-                      </td>
-                      <td>
-                        <div className="kt-actions">
-                          {!u.isActive ? (
-                            <button
-                              type="button"
-                              className="kt-btn kt-btn-brass kt-btn-sm"
-                              onClick={() => handleToggleUserActive(u)}
-                            >
-                              Approve
-                            </button>
-                          ) : u._id !== user?._id ? (
-                            <button
-                              type="button"
-                              className="kt-btn kt-btn-secondary kt-btn-sm"
-                              onClick={() => handleToggleUserActive(u)}
-                            >
-                              Deactivate
-                            </button>
-                          ) : (
-                            <span className="kt-cell-sub">Current Super Admin</span>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                  {usersList.map((u) => {
+                    const approvalLabel =
+                      u.approvalStatus || (u.isActive ? 'APPROVED' : 'PENDING')
+                    return (
+                      <tr key={u._id}>
+                        <td>
+                          <span className="kt-cell-main">{u.name}</span>
+                          <span className="kt-cell-sub">{u.email}</span>
+                        </td>
+                        <td>
+                          <span className="kt-mono">{(u.authProvider || 'LOCAL').toUpperCase()}</span>
+                        </td>
+                        <td>{u.role}</td>
+                        <td>
+                          <span className="kt-cell-sub">
+                            {u.approvalGreeting || '—'}
+                          </span>
+                        </td>
+                        <td>
+                          <StatusBadge value={approvalLabel} />
+                        </td>
+                        <td>
+                          <div className="kt-actions">
+                            {!u.isActive ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="kt-btn kt-btn-brass kt-btn-sm"
+                                  onClick={() => handleUserApprovalDecision(u, 'APPROVE')}
+                                  style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                                >
+                                  <SparklesIcon size={14} />
+                                  Approve
+                                </button>
+                                {approvalLabel !== 'DENIED' && u._id !== user?._id && (
+                                  <button
+                                    type="button"
+                                    className="kt-btn kt-btn-secondary kt-btn-sm"
+                                    onClick={() => handleUserApprovalDecision(u, 'DENY')}
+                                  >
+                                    Deny
+                                  </button>
+                                )}
+                              </>
+                            ) : u._id !== user?._id ? (
+                              <button
+                                type="button"
+                                className="kt-btn kt-btn-secondary kt-btn-sm"
+                                onClick={() => handleUserApprovalDecision(u, 'DENY')}
+                              >
+                                Deny / Deactivate
+                              </button>
+                            ) : (
+                              <span className="kt-cell-sub">Current Super Admin</span>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>

@@ -6,6 +6,7 @@ import {
   listUsersHandler,
   login,
   register,
+  reviewUserByEmailHandler,
   updateUserStatusHandler,
 } from '../controllers/auth.controller.js';
 import {
@@ -32,6 +33,12 @@ export function createAuthRouter({ loginRateLimitMax, verifyGoogleFn } = {}) {
   router.post('/google', loginRateLimiter, googleLogin);
   router.get('/me', authenticate, getMe);
   router.get('/users', authenticate, authorizeRoles('SUPER_ADMIN'), listUsersHandler);
+  router.post(
+    '/users/review-email',
+    authenticate,
+    authorizeRoles('SUPER_ADMIN'),
+    reviewUserByEmailHandler
+  );
   router.patch(
     '/users/:id/status',
     authenticate,

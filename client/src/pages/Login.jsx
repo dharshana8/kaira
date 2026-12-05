@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { fireConfetti } from '../components/ConfettiCannon.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
 
 function GoogleMark() {
@@ -73,6 +74,7 @@ export default function Login() {
       } else {
         await loginWithPassword({ email, password })
       }
+      fireConfetti({ preset: 'realistic', originX: 0.5, originY: 0.55 })
       navigate(fromPath, { replace: true })
     } catch (err) {
       const msg =

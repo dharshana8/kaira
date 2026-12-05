@@ -3,6 +3,7 @@ import {
   loginUser,
   loginWithGoogle,
   registerUser,
+  reviewUserByEmail,
   updateUserStatus,
 } from '../services/auth.service.js';
 
@@ -146,9 +147,27 @@ export async function listUsersHandler(req, res) {
 
 export async function updateUserStatusHandler(req, res) {
   const user = await updateUserStatus(req.params.id, req.body, req.user);
+  const statusLabel =
+    user.approvalStatus === 'DENIED'
+      ? 'denied'
+      : user.isActive
+        ? 'approved and activated'
+        : 'deactivated';
   res.status(200).json({
     success: true,
-    message: `User ${user.isActive ? 'approved and activated' : 'deactivated'} successfully.`,
+    message: `User ${statusLabel} successfully.`,
+    data: { user },
+  });
+}
+
+export async function reviewUserByEmailHandler(req, res) {
+  const user = await reviewUserByEmail(req.body, req.user);
+  res.status(200).json({
+    success: true,
+    message:
+      user.approvalStatus === 'APPROVED'
+        ? `Approved ${user.email} with greeting.`
+        : `Denied ${user.email}.`,
     data: { user },
   });
 }

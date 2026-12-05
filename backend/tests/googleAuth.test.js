@@ -217,4 +217,79 @@ describe('Google OAuth Authentication', () => {
     assert.equal(res.status, 400);
     assert.match(body.message, /Google Sign-In/i);
   });
+
+  it('allows SUPER_ADMIN to approve or deny a login by email with a greeting', async () => {
+    const admin = await User.create({
+      name: 'Super Admin',
+      email: 'super@kottravai.local',
+      password: 'Password@123',
+      role: 'SUPER_ADMIN',
+      isActive: true,
+    });
+
+    const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'super@kottravai.local', password: 'Password@123' }),
+    });
+    const loginBody = await loginRes.json();
+    const adminToken = loginBody.data.token;
+
+    // Pre-approve a new Google email with a custom greeting
+    const approveRes = await fetch(`${baseUrl}/api/auth/users/review-email`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        email: 'artisan.gmail@gmail.com',
+        action: 'APPROVE',
+        greeting: 'Vanakkam! Welcome to Kottravai Cluster.',
+      }),
+    });
+    const approveBody = await approveRes.json();
+    assert.equal(approveRes.status, 200);
+    assert.equal(approveBody.data.user.isActive, true);
+    assert.equal(approveBody.data.user.approvalStatus, 'APPROVED');
+    assert.equal(approveBody.data.user.approvalGreeting, 'Vanakkam! Welcome to Kottravai Cluster.');
+
+    // Pre-approved email logs in directly with 200 + JWT
+    const googleRes = await fetch(`${baseUrl}/api/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken: 'valid-id-token' }),
+    });
+    const googleBody = await googleRes.json();
+    assert.equal(googleRes.status, 200);
+    assert.ok(googleBody.data.token);
+    assert.equal(googleBody.data.user.approvalGreeting, 'Vanakkam! Welcome to Kottravai Cluster.');
+
+    // Deny the user with a greeting/reason and verify Google login is blocked with 403
+    const denyRes = await fetch(`${baseUrl}/api/auth/users/review-email`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        email: 'artisan.gmail@gmail.com',
+        action: 'DENY',
+        greeting: 'Sorry, this Gmail is not assigned to a cluster yet.',
+      }),
+    });
+    const denyBody = await denyRes.json();
+    assert.equal(denyRes.status, 200);
+    assert.equal(denyBody.data.user.isActive, false);
+    assert.equal(denyBody.data.user.approvalStatus, 'DENIED');
+
+    const blockedRes = await fetch(`${baseUrl}/api/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken: 'valid-id-token' }),
+    });
+    const blockedBody = await blockedRes.json();
+    assert.equal(blockedRes.status, 403);
+    assert.equal(blockedBody.message, 'Sorry, this Gmail is not assigned to a cluster yet.');
+  });
 });

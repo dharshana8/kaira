@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { SparklesIcon } from 'lucide-react'
+import { ConfettiTrigger, fireConfetti } from '../components/ConfettiCannon.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
 
 export default function GoogleCallback() {
@@ -31,6 +33,7 @@ export default function GoogleCallback() {
     completeGoogleCallback({ code, state })
       .then((res) => {
         if (res?.pendingApproval) {
+          fireConfetti({ preset: 'realistic', originX: 0.5, originY: 0.5 })
           setPendingInfo({
             email: res.user?.email,
             message:
@@ -39,6 +42,7 @@ export default function GoogleCallback() {
           })
           return
         }
+        fireConfetti({ preset: 'realistic', originX: 0.5, originY: 0.55 })
         navigate('/overview', { replace: true })
       })
       .catch((err) => {
@@ -59,14 +63,24 @@ export default function GoogleCallback() {
         </span>
         {pendingInfo ? (
           <>
-            <h1>Approval Required</h1>
+            <h1>Sign-up Submitted!</h1>
             <p style={{ margin: '10px 0 18px', lineHeight: 1.55 }}>
               {pendingInfo.message}
               {pendingInfo.email ? ` (${pendingInfo.email})` : ''}
             </p>
-            <Link to="/login" className="kt-gcb-link">
-              Return to sign in
-            </Link>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+              <ConfettiTrigger
+                variant="outline"
+                confetti={{ preset: 'realistic' }}
+                className="kt-gcb-outline"
+              >
+                <SparklesIcon size={16} />
+                Realistic burst
+              </ConfettiTrigger>
+              <Link to="/login" className="kt-gcb-link">
+                Return to sign in
+              </Link>
+            </div>
           </>
         ) : error ? (
           <>
@@ -146,5 +160,18 @@ const callbackCss = `
   color: #ede7d6;
   text-decoration: none;
   font-weight: 600;
+}
+.kt-gcb-outline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px;
+  border: 1px solid #d5ccb7;
+  border-radius: 10px;
+  background: #fbf9f3;
+  color: #10241c;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
 }
 `

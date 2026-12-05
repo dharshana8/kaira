@@ -6,7 +6,7 @@ const COLORS = ['#c9a35c', '#10241c', '#2f7a4b', '#e6b85c', '#5b8c71', '#ede7d6'
  * Fires a realistic multi-angle canvas confetti burst without external dependencies.
  * Respects prefers-reduced-motion.
  */
-export function fireConfetti({ originX = 0.5, originY = 0.6 } = {}) {
+export function fireConfetti({ originX = 0.5, originY = 0.6, preset = 'realistic' } = {}) {
   if (typeof window === 'undefined') return
   if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
 
@@ -31,7 +31,7 @@ export function fireConfetti({ originX = 0.5, originY = 0.6 } = {}) {
   const ox = w * originX
   const oy = h * originY
 
-  const makeBurst = (count, spreadDeg, startVelocity, decay) => {
+  const makeBurst = (count, spreadDeg, startVelocity, decay, scalar = 1) => {
     const out = []
     for (let i = 0; i < count; i += 1) {
       const angle = ((-90 + (Math.random() - 0.5) * spreadDeg) * Math.PI) / 180
@@ -41,8 +41,8 @@ export function fireConfetti({ originX = 0.5, originY = 0.6 } = {}) {
         y: oy,
         vx: Math.cos(angle) * speed,
         vy: Math.sin(angle) * speed,
-        w: 6 + Math.random() * 5,
-        h: 4 + Math.random() * 4,
+        w: (6 + Math.random() * 5) * scalar,
+        h: (4 + Math.random() * 4) * scalar,
         rot: Math.random() * Math.PI * 2,
         vRot: (Math.random() - 0.5) * 0.25,
         color: COLORS[Math.floor(Math.random() * COLORS.length)],
@@ -54,11 +54,19 @@ export function fireConfetti({ originX = 0.5, originY = 0.6 } = {}) {
     return out
   }
 
-  const particles = [
-    ...makeBurst(28, 36, 15, 0.93),
-    ...makeBurst(34, 72, 12, 0.94),
-    ...makeBurst(24, 110, 9, 0.95),
-  ]
+  const particles =
+    preset === 'realistic'
+      ? [
+          ...makeBurst(34, 28, 17, 0.92, 0.95),
+          ...makeBurst(42, 62, 14, 0.935, 1.05),
+          ...makeBurst(36, 105, 11, 0.945, 0.9),
+          ...makeBurst(20, 130, 8, 0.955, 1.15),
+        ]
+      : [
+          ...makeBurst(28, 36, 15, 0.93),
+          ...makeBurst(34, 72, 12, 0.94),
+          ...makeBurst(24, 110, 9, 0.95),
+        ]
 
   let raf = 0
   const tick = () => {
@@ -100,25 +108,44 @@ export function fireConfetti({ originX = 0.5, originY = 0.6 } = {}) {
 
 export function ConfettiTrigger({
   children,
-  className = 'kt-btn kt-btn-brass',
+  className,
+  variant = 'brass',
+  confetti,
   onClick,
   disabled,
   type = 'button',
 }) {
+  const resolvedClass =
+    className ||
+    (variant === 'outline'
+      ? 'kt-btn kt-btn-secondary'
+      : 'kt-btn kt-btn-brass')
+
   const handleClick = useCallback(
     (e) => {
       const rect = e.currentTarget.getBoundingClientRect()
       fireConfetti({
         originX: (rect.left + rect.width / 2) / window.innerWidth,
         originY: (rect.top + rect.height / 2) / window.innerHeight,
+        preset: confetti?.preset || 'realistic',
       })
       onClick?.(e)
     },
-    [onClick]
+    [onClick, confetti]
   )
 
   return (
-    <button type={type} className={className} onClick={handleClick} disabled={disabled}>
+    <button
+      type={type}
+      className={resolvedClass}
+      onClick={handleClick}
+      disabled={disabled}
+      style={
+        variant === 'outline'
+          ? { display: 'inline-flex', alignItems: 'center', gap: 6 }
+          : undefined
+      }
+    >
       {children}
     </button>
   )

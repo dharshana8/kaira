@@ -272,6 +272,12 @@ export async function loginWithGoogle({
   });
 
   if (user) {
+    if (user.approvalStatus === 'DENIED') {
+      throw new AppError(
+        user.approvalGreeting || 'Your sign-up request was denied by an administrator.',
+        403
+      );
+    }
     if (!user.isActive) {
       throw new AppError('Account is inactive. Please contact an administrator.', 403);
     }
@@ -313,6 +319,8 @@ export async function loginWithGoogle({
       authProvider: 'google',
       role: DEFAULT_USER_ROLE,
       isActive: false,
+      approvalStatus: 'PENDING',
+      approvalGreeting: '',
     });
 
     return {
@@ -359,15 +367,78 @@ export async function updateUserStatus(userId, payload, requester) {
   if (!target) {
     throw new AppError('User not found.', 404);
   }
-  if (target._id.toString() === requester._id.toString() && payload?.isActive === false) {
+  if (target._id.toString() === requester._id.toString() && (payload?.isActive === false || payload?.approvalStatus === 'DENIED')) {
     throw new AppError('You cannot deactivate your own Super Admin account.', 400);
   }
-  if (typeof payload?.isActive === 'boolean') {
+  if (typeof payload?.approvalGreeting === 'string') {
+    target.approvalGreeting = payload.approvalGreeting.trim().slice(0, 300);
+  }
+  if (payload?.approvalStatus === 'DENIED') {
+    target.approvalStatus = 'DENIED';
+    target.isActive = false;
+  } else if (payload?.approvalStatus === 'APPROVED') {
+    target.approvalStatus = 'APPROVED';
+    target.isActive = true;
+  } else if (typeof payload?.isActive === 'boolean') {
     target.isActive = payload.isActive;
+    target.approvalStatus = payload.isActive ? 'APPROVED' : 'PENDING';
   }
   if (payload?.role && USER_ROLES.includes(payload.role)) {
     target.role = payload.role;
   }
   await target.save();
+  return target.toJSON();
+}
+
+/**
+ * Approves or denies a user by email (pre-approving new Google sign-ups or updating existing accounts).
+ */
+export async function reviewUserByEmail(payload, requester) {
+  const rawEmail = typeof payload?.email === 'string' ? payload.email.trim().toLowerCase() : '';
+  if (!EMAIL_REGEX.test(rawEmail)) {
+    throw new AppError('Please provide a valid email address.', 400);
+  }
+
+  const action = String(payload?.action || '').trim().toUpperCase();
+  if (action !== 'APPROVE' && action !== 'DENY') {
+    throw new AppError('Action must be APPROVE or DENY.', 400);
+  }
+
+  const greeting =
+    typeof payload?.greeting === 'string' && payload.greeting.trim()
+      ? payload.greeting.trim().slice(0, 300)
+      : action === 'APPROVE'
+        ? 'Welcome to Kottravai Cluster! Your account has been approved.'
+        : 'Your access request was denied by an administrator.';
+
+  const role = payload?.role && USER_ROLES.includes(payload.role) ? payload.role : undefined;
+
+  let target = await User.findOne({ email: rawEmail });
+  if (target) {
+    if (target._id.toString() === requester._id.toString() && action === 'DENY') {
+      throw new AppError('You cannot deny your own Super Admin account.', 400);
+    }
+    target.isActive = action === 'APPROVE';
+    target.approvalStatus = action === 'APPROVE' ? 'APPROVED' : 'DENIED';
+    target.approvalGreeting = greeting;
+    if (role) {
+      target.role = role;
+    }
+    await target.save();
+    return target.toJSON();
+  }
+
+  const fallbackName = rawEmail.split('@')[0].slice(0, 100) || 'Artisan';
+  target = await User.create({
+    name: fallbackName.length >= 2 ? fallbackName : `${fallbackName} user`,
+    email: rawEmail,
+    authProvider: 'google',
+    emailVerified: true,
+    role: role || DEFAULT_USER_ROLE,
+    isActive: action === 'APPROVE',
+    approvalStatus: action === 'APPROVE' ? 'APPROVED' : 'DENIED',
+    approvalGreeting: greeting,
+  });
+
   return target.toJSON();
 }

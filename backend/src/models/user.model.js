@@ -74,6 +74,17 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    approvalStatus: {
+      type: String,
+      enum: ['PENDING', 'APPROVED', 'DENIED'],
+      default: 'APPROVED',
+    },
+    approvalGreeting: {
+      type: String,
+      trim: true,
+      maxlength: [300, 'Approval greeting cannot exceed 300 characters.'],
+      default: '',
+    },
   },
   {
     timestamps: true,
