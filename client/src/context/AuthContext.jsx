@@ -157,6 +157,13 @@ export function AuthProvider({ children }) {
     }
 
     const { data } = await api.post('/auth/google', { code, redirectUri })
+    if (data?.data?.pendingApproval) {
+      return {
+        pendingApproval: true,
+        message: data?.message,
+        user: data?.data?.user || null,
+      }
+    }
     const token = data?.data?.token
     const authedUser = data?.data?.user
     if (!token || !authedUser) {
@@ -165,7 +172,7 @@ export function AuthProvider({ children }) {
     setStoredToken(token)
     sessionStorage.setItem('kottravai_just_logged_in', '1')
     setUser(authedUser)
-    return authedUser
+    return { pendingApproval: false, user: authedUser }
   }, [])
 
   const logout = useCallback(() => {

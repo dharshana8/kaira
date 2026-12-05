@@ -86,7 +86,7 @@ describe('Google OAuth Authentication', () => {
     assert.equal(body.data.clientSecret, undefined);
   });
 
-  it('creates a new Google user with default ARTISAN role and returns JWT', async () => {
+  it('creates a new Google user as inactive pending approval and issues JWT only after activation', async () => {
     const res = await fetch(`${baseUrl}/api/auth/google`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -97,16 +97,36 @@ describe('Google OAuth Authentication', () => {
     });
     const body = await res.json();
 
-    assert.equal(res.status, 200);
+    assert.equal(res.status, 202);
     assert.equal(body.success, true);
+    assert.equal(body.data.pendingApproval, true);
+    assert.equal(body.data.token, undefined);
     assert.equal(body.data.user.email, 'artisan.gmail@gmail.com');
     assert.equal(body.data.user.authProvider, 'google');
     assert.equal(body.data.user.role, 'ARTISAN');
+    assert.equal(body.data.user.isActive, false);
     assert.equal(body.data.user.emailVerified, true);
     assert.equal(body.data.user.password, undefined);
 
-    const decoded = jwt.verify(body.data.token, TEST_JWT_SECRET);
-    assert.equal(decoded.sub, body.data.user._id);
+    // Subsequent attempt before admin approval is blocked with 403
+    const blockedRes = await fetch(`${baseUrl}/api/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken: 'valid-id-token' }),
+    });
+    assert.equal(blockedRes.status, 403);
+
+    // Activate user (simulating Super Admin approval) and verify login succeeds
+    await User.findByIdAndUpdate(body.data.user._id, { isActive: true });
+    const loginRes = await fetch(`${baseUrl}/api/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken: 'valid-id-token' }),
+    });
+    const loginBody = await loginRes.json();
+    assert.equal(loginRes.status, 200);
+    const decoded = jwt.verify(loginBody.data.token, TEST_JWT_SECRET);
+    assert.equal(decoded.sub, loginBody.data.user._id);
     assert.equal(decoded.role, 'ARTISAN');
   });
 

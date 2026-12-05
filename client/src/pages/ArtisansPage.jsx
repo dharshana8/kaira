@@ -61,6 +61,10 @@ export default function ArtisansPage() {
   const [clusters, setClusters] = useState([])
   const [clustersLoading, setClustersLoading] = useState(false)
 
+  // User Approvals state (SUPER_ADMIN)
+  const [usersList, setUsersList] = useState([])
+  const [usersLoading, setUsersLoading] = useState(false)
+
   // Artisan Modal
   const [artisanModal, setArtisanModal] = useState(false)
   const [editingArtisan, setEditingArtisan] = useState(null)
@@ -109,6 +113,19 @@ export default function ArtisansPage() {
     }
   }, [canManage])
 
+  const loadUsers = useCallback(async () => {
+    if (!isSuperAdmin) return
+    setUsersLoading(true)
+    try {
+      const { data } = await api.get('/auth/users')
+      setUsersList(data?.data?.users || [])
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to load user approvals.'))
+    } finally {
+      setUsersLoading(false)
+    }
+  }, [isSuperAdmin])
+
   useEffect(() => {
     loadArtisans()
   }, [loadArtisans])
@@ -116,6 +133,10 @@ export default function ArtisansPage() {
   useEffect(() => {
     loadClusters()
   }, [loadClusters])
+
+  useEffect(() => {
+    loadUsers()
+  }, [loadUsers])
 
   const openCreateArtisan = () => {
     setEditingArtisan(null)
@@ -265,6 +286,20 @@ export default function ArtisansPage() {
     }
   }
 
+  const handleToggleUserActive = async (targetUser) => {
+    setError('')
+    try {
+      const nextActive = !targetUser.isActive
+      await api.patch(`/auth/users/${targetUser._id}/status`, { isActive: nextActive })
+      setNotice(
+        `User "${targetUser.email}" ${nextActive ? 'approved and activated' : 'deactivated'}.`
+      )
+      loadUsers()
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to update user approval status.'))
+    }
+  }
+
   return (
     <section className="kt-page">
       <PageHeader
@@ -306,6 +341,15 @@ export default function ArtisansPage() {
           >
             Clusters ({clusters.length})
           </button>
+          {isSuperAdmin && (
+            <button
+              type="button"
+              className={`kt-tab${tab === 'users' ? ' is-active' : ''}`}
+              onClick={() => setTab('users')}
+            >
+              User Approvals ({usersList.filter((u) => !u.isActive).length} pending)
+            </button>
+          )}
         </div>
       )}
 
@@ -429,7 +473,7 @@ export default function ArtisansPage() {
             </>
           )}
         </>
-      ) : (
+      ) : tab === 'clusters' ? (
         <>
           {clustersLoading ? (
             <div className="kt-card">Loading clusters…</div>
@@ -481,6 +525,73 @@ export default function ArtisansPage() {
                             >
                               {c.isActive ? 'Deactivate' : 'Activate'}
                             </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          {usersLoading ? (
+            <div className="kt-card">Loading user approvals…</div>
+          ) : usersList.length === 0 ? (
+            <EmptyState
+              title="No users found"
+              description="First-time Google sign-ups will appear here for Super Admin approval."
+            />
+          ) : (
+            <div className="kt-table-wrap">
+              <table className="kt-table">
+                <thead>
+                  <tr>
+                    <th>User</th>
+                    <th>Auth Provider</th>
+                    <th>Role</th>
+                    <th>Signed Up</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {usersList.map((u) => (
+                    <tr key={u._id}>
+                      <td>
+                        <span className="kt-cell-main">{u.name}</span>
+                        <span className="kt-cell-sub">{u.email}</span>
+                      </td>
+                      <td>
+                        <span className="kt-mono">{(u.authProvider || 'LOCAL').toUpperCase()}</span>
+                      </td>
+                      <td>{u.role}</td>
+                      <td>{formatDate(u.createdAt)}</td>
+                      <td>
+                        <StatusBadge value={u.isActive ? 'ACTIVE' : 'INACTIVE'} />
+                      </td>
+                      <td>
+                        <div className="kt-actions">
+                          {!u.isActive ? (
+                            <button
+                              type="button"
+                              className="kt-btn kt-btn-brass kt-btn-sm"
+                              onClick={() => handleToggleUserActive(u)}
+                            >
+                              Approve
+                            </button>
+                          ) : u._id !== user?._id ? (
+                            <button
+                              type="button"
+                              className="kt-btn kt-btn-secondary kt-btn-sm"
+                              onClick={() => handleToggleUserActive(u)}
+                            >
+                              Deactivate
+                            </button>
+                          ) : (
+                            <span className="kt-cell-sub">Current Super Admin</span>
                           )}
                         </div>
                       </td>

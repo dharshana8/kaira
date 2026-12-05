@@ -312,8 +312,14 @@ export async function loginWithGoogle({
       emailVerified: true,
       authProvider: 'google',
       role: DEFAULT_USER_ROLE,
-      isActive: true,
+      isActive: false,
     });
+
+    return {
+      user: user.toJSON(),
+      token: null,
+      pendingApproval: true,
+    };
   }
 
   const token = signAccessToken(user, { jwtSecret, jwtExpiresIn });
@@ -321,5 +327,47 @@ export async function loginWithGoogle({
   return {
     user: user.toJSON(),
     token,
+    pendingApproval: false,
   };
+}
+
+/**
+ * Lists user accounts (SUPER_ADMIN only) for reviewing pending sign-ups and managing access.
+ */
+export async function listUsers(query = {}) {
+  const filter = {};
+  if (query.isActive !== undefined && query.isActive !== '') {
+    filter.isActive = String(query.isActive) === 'true';
+  }
+  if (query.search && String(query.search).trim()) {
+    const regex = new RegExp(String(query.search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    filter.$or = [{ name: regex }, { email: regex }];
+  }
+
+  const users = await User.find(filter).sort({ isActive: 1, createdAt: -1 }).limit(100);
+  return { users };
+}
+
+/**
+ * Approves, activates, or deactivates a user account (SUPER_ADMIN only).
+ */
+export async function updateUserStatus(userId, payload, requester) {
+  if (!userId || !/^[0-9a-fA-F]{24}$/.test(String(userId))) {
+    throw new AppError('Invalid user ID.', 400);
+  }
+  const target = await User.findById(userId);
+  if (!target) {
+    throw new AppError('User not found.', 404);
+  }
+  if (target._id.toString() === requester._id.toString() && payload?.isActive === false) {
+    throw new AppError('You cannot deactivate your own Super Admin account.', 400);
+  }
+  if (typeof payload?.isActive === 'boolean') {
+    target.isActive = payload.isActive;
+  }
+  if (payload?.role && USER_ROLES.includes(payload.role)) {
+    target.role = payload.role;
+  }
+  await target.save();
+  return target.toJSON();
 }

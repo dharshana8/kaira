@@ -7,6 +7,7 @@ export default function GoogleCallback() {
   const navigate = useNavigate()
   const { completeGoogleCallback } = useAuth()
   const [error, setError] = useState('')
+  const [pendingInfo, setPendingInfo] = useState(null)
   const attemptedRef = useRef(false)
 
   useEffect(() => {
@@ -28,7 +29,16 @@ export default function GoogleCallback() {
     }
 
     completeGoogleCallback({ code, state })
-      .then(() => {
+      .then((res) => {
+        if (res?.pendingApproval) {
+          setPendingInfo({
+            email: res.user?.email,
+            message:
+              res.message ||
+              'Your Google sign-up has been submitted and is waiting for Super Admin approval.',
+          })
+          return
+        }
         navigate('/overview', { replace: true })
       })
       .catch((err) => {
@@ -47,7 +57,18 @@ export default function GoogleCallback() {
         <span className="kt-gcb-mono" aria-hidden="true">
           KC
         </span>
-        {error ? (
+        {pendingInfo ? (
+          <>
+            <h1>Approval Required</h1>
+            <p style={{ margin: '10px 0 18px', lineHeight: 1.55 }}>
+              {pendingInfo.message}
+              {pendingInfo.email ? ` (${pendingInfo.email})` : ''}
+            </p>
+            <Link to="/login" className="kt-gcb-link">
+              Return to sign in
+            </Link>
+          </>
+        ) : error ? (
           <>
             <h1>Google sign-in failed</h1>
             <p className="kt-gcb-err" role="alert">

@@ -3,10 +3,16 @@ import {
   createGoogleLoginHandler,
   getGoogleConfig,
   getMe,
+  listUsersHandler,
   login,
   register,
+  updateUserStatusHandler,
 } from '../controllers/auth.controller.js';
-import { authenticate, optionalAuthenticate } from '../middleware/auth.middleware.js';
+import {
+  authenticate,
+  authorizeRoles,
+  optionalAuthenticate,
+} from '../middleware/auth.middleware.js';
 import { createLoginRateLimiter } from '../middleware/rateLimit.middleware.js';
 
 /**
@@ -25,6 +31,13 @@ export function createAuthRouter({ loginRateLimitMax, verifyGoogleFn } = {}) {
   router.get('/google/config', getGoogleConfig);
   router.post('/google', loginRateLimiter, googleLogin);
   router.get('/me', authenticate, getMe);
+  router.get('/users', authenticate, authorizeRoles('SUPER_ADMIN'), listUsersHandler);
+  router.patch(
+    '/users/:id/status',
+    authenticate,
+    authorizeRoles('SUPER_ADMIN'),
+    updateUserStatusHandler
+  );
 
   return router;
 }

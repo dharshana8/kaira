@@ -1,4 +1,10 @@
-import { loginUser, loginWithGoogle, registerUser } from '../services/auth.service.js';
+import {
+  listUsers,
+  loginUser,
+  loginWithGoogle,
+  registerUser,
+  updateUserStatus,
+} from '../services/auth.service.js';
 
 /**
  * POST /api/auth/register
@@ -110,10 +116,39 @@ export function createGoogleLoginHandler(verifyGoogleFn) {
       ...(verifyGoogleFn ? { verifyGoogleFn } : {}),
     });
 
+    if (result.pendingApproval) {
+      return res.status(202).json({
+        success: true,
+        message:
+          'Google sign-up submitted. Your account is pending Super Admin approval before you can sign in.',
+        data: {
+          pendingApproval: true,
+          user: result.user,
+        },
+      });
+    }
+
     res.status(200).json({
       success: true,
       message: 'Google login successful.',
       data: result,
     });
   };
+}
+
+export async function listUsersHandler(req, res) {
+  const result = await listUsers(req.query);
+  res.status(200).json({
+    success: true,
+    data: result,
+  });
+}
+
+export async function updateUserStatusHandler(req, res) {
+  const user = await updateUserStatus(req.params.id, req.body, req.user);
+  res.status(200).json({
+    success: true,
+    message: `User ${user.isActive ? 'approved and activated' : 'deactivated'} successfully.`,
+    data: { user },
+  });
 }
