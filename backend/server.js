@@ -12,6 +12,10 @@ async function startServer() {
       corsOrigin: env.corsOrigin,
       jwtSecret: env.jwtSecret,
       jwtExpiresIn: env.jwtExpiresIn,
+      googleClientId: env.googleClientId,
+      googleClientSecret: env.googleClientSecret,
+      googleRedirectUri: env.googleRedirectUri,
+      googleAllowedDomains: env.googleAllowedDomains,
     });
 
     const server = app.listen(env.port, () => {

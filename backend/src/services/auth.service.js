@@ -1,3 +1,4 @@
+import { OAuth2Client } from 'google-auth-library';
 import {
   DEFAULT_USER_ROLE,
   EMAIL_REGEX,
@@ -109,6 +110,13 @@ export async function loginUser({ email, password, jwtSecret, jwtExpiresIn }) {
     throw new AppError('Invalid email or password.', 401);
   }
 
+  if (!user.password) {
+    throw new AppError(
+      'This account uses Google Sign-In. Please continue with Google.',
+      400
+    );
+  }
+
   const isPasswordValid = await user.comparePassword(password);
   if (!isPasswordValid) {
     throw new AppError('Invalid email or password.', 401);
@@ -116,6 +124,196 @@ export async function loginUser({ email, password, jwtSecret, jwtExpiresIn }) {
 
   if (!user.isActive) {
     throw new AppError('Account is inactive. Please contact an administrator.', 403);
+  }
+
+  const token = signAccessToken(user, { jwtSecret, jwtExpiresIn });
+
+  return {
+    user: user.toJSON(),
+    token,
+  };
+}
+
+/**
+ * Verifies a Google OAuth authorization code or Google ID token via Google's OAuth2Client.
+ *
+ * @param {object} params
+ * @param {string} [params.code]
+ * @param {string} [params.redirectUri]
+ * @param {string} [params.idToken]
+ * @param {string} [params.googleClientId]
+ * @param {string} [params.googleClientSecret]
+ * @returns {Promise<{ googleId: string, email: string, emailVerified: boolean, name: string, avatar: string }>}
+ */
+export async function verifyGoogleCredentials({
+  code,
+  redirectUri,
+  idToken,
+  googleClientId,
+  googleClientSecret,
+}) {
+  if (!googleClientId) {
+    throw new AppError(
+      'Google Sign-In is not configured on the server. Set GOOGLE_CLIENT_ID in backend/.env.',
+      503
+    );
+  }
+
+  let resolvedIdToken = typeof idToken === 'string' ? idToken.trim() : '';
+
+  if (code && typeof code === 'string' && code.trim()) {
+    if (!googleClientSecret) {
+      throw new AppError(
+        'Google OAuth client secret is not configured on the server. Set GOOGLE_CLIENT_SECRET in backend/.env.',
+        503
+      );
+    }
+
+    const effectiveRedirectUri =
+      typeof redirectUri === 'string' && redirectUri.trim()
+        ? redirectUri.trim()
+        : 'postmessage';
+
+    const oauthClient = new OAuth2Client(
+      googleClientId,
+      googleClientSecret,
+      effectiveRedirectUri
+    );
+
+    try {
+      const { tokens } = await oauthClient.getToken({
+        code: code.trim(),
+        redirect_uri: effectiveRedirectUri,
+      });
+      resolvedIdToken = tokens?.id_token || '';
+    } catch {
+      throw new AppError(
+        'Failed to exchange Google authorization code. Please try signing in again.',
+        401
+      );
+    }
+  }
+
+  if (!resolvedIdToken) {
+    throw new AppError('Google authorization code or ID token is required.', 400);
+  }
+
+  const verifyClient = new OAuth2Client(googleClientId);
+  let payload;
+  try {
+    const ticket = await verifyClient.verifyIdToken({
+      idToken: resolvedIdToken,
+      audience: googleClientId,
+    });
+    payload = ticket.getPayload();
+  } catch {
+    throw new AppError('Invalid or expired Google identity token.', 401);
+  }
+
+  if (!payload || !payload.sub || !payload.email) {
+    throw new AppError('Google account payload is missing required email identity.', 401);
+  }
+
+  return {
+    googleId: payload.sub,
+    email: payload.email.trim().toLowerCase(),
+    emailVerified: Boolean(payload.email_verified),
+    name: payload.name?.trim() || payload.email.split('@')[0],
+    avatar: payload.picture?.trim() || '',
+  };
+}
+
+/**
+ * Authenticates or registers a user via verified Google OAuth credentials.
+ */
+export async function loginWithGoogle({
+  code,
+  redirectUri,
+  idToken,
+  googleClientId,
+  googleClientSecret,
+  googleAllowedDomains = [],
+  jwtSecret,
+  jwtExpiresIn,
+  verifyGoogleFn = verifyGoogleCredentials,
+}) {
+  const googleProfile = await verifyGoogleFn({
+    code,
+    redirectUri,
+    idToken,
+    googleClientId,
+    googleClientSecret,
+  });
+
+  if (!googleProfile.emailVerified) {
+    throw new AppError(
+      'Your Google email address must be verified before signing in.',
+      403
+    );
+  }
+
+  const normalizedEmail = googleProfile.email.trim().toLowerCase();
+  if (!EMAIL_REGEX.test(normalizedEmail)) {
+    throw new AppError('Google account provided an invalid email address.', 400);
+  }
+
+  if (Array.isArray(googleAllowedDomains) && googleAllowedDomains.length > 0) {
+    const emailDomain = normalizedEmail.split('@')[1];
+    if (!googleAllowedDomains.includes(emailDomain)) {
+      throw new AppError(
+        'Your Google email domain is not authorized for this workspace.',
+        403
+      );
+    }
+  }
+
+  let user = await User.findOne({
+    $or: [{ googleId: googleProfile.googleId }, { email: normalizedEmail }],
+  });
+
+  if (user) {
+    if (!user.isActive) {
+      throw new AppError('Account is inactive. Please contact an administrator.', 403);
+    }
+
+    if (user.googleId && user.googleId !== googleProfile.googleId) {
+      throw new AppError(
+        'This email is already linked to a different Google account.',
+        409
+      );
+    }
+
+    let dirty = false;
+    if (!user.googleId) {
+      user.googleId = googleProfile.googleId;
+      dirty = true;
+    }
+    if (!user.emailVerified) {
+      user.emailVerified = true;
+      dirty = true;
+    }
+    if (googleProfile.avatar && user.avatar !== googleProfile.avatar) {
+      user.avatar = googleProfile.avatar;
+      dirty = true;
+    }
+    if (user.authProvider === 'local') {
+      user.authProvider = 'both';
+      dirty = true;
+    }
+    if (dirty) {
+      await user.save();
+    }
+  } else {
+    user = await User.create({
+      name: googleProfile.name,
+      email: normalizedEmail,
+      googleId: googleProfile.googleId,
+      avatar: googleProfile.avatar || '',
+      emailVerified: true,
+      authProvider: 'google',
+      role: DEFAULT_USER_ROLE,
+      isActive: true,
+    });
   }
 
   const token = signAccessToken(user, { jwtSecret, jwtExpiresIn });

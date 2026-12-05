@@ -1,0 +1,787 @@
+import { useCallback, useEffect, useState } from 'react'
+import api from '../api/client.js'
+import {
+  AlertBanner,
+  EmptyState,
+  Modal,
+  PageHeader,
+  PaginationBar,
+  StatusBadge,
+  extractErrorMessage,
+  formatCurrency,
+  formatDateTime,
+  isManagerOrAdmin,
+} from '../components/ErpUI.jsx'
+import { useAuth } from '../context/AuthContext.jsx'
+
+const UNITS = ['piece', 'unit', 'kg', 'g', 'mg', 'l', 'ml', 'm', 'cm', 'mm', 'sqft', 'sqm', 'roll', 'pack', 'set']
+
+export default function InventoryPage() {
+  const { user } = useAuth()
+  const canManage = isManagerOrAdmin(user?.role)
+
+  const [tab, setTab] = useState('stock')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  const [inventory, setInventory] = useState([])
+  const [movements, setMovements] = useState([])
+  const [rawMaterials, setRawMaterials] = useState([])
+  const [products, setProducts] = useState([])
+  const [categories, setCategories] = useState([])
+  const [clusters, setClusters] = useState([])
+
+  const [lowStockOnly, setLowStockOnly] = useState(false)
+  const [search, setSearch] = useState('')
+  const [page, setPage] = useState(1)
+  const [pagination, setPagination] = useState(null)
+  const [loading, setLoading] = useState(true)
+
+  // Modals
+  const [initModal, setInitModal] = useState(false)
+  const [initForm, setInitForm] = useState({
+    cluster: '',
+    rawMaterial: '',
+    quantityOnHand: 0,
+    reorderLevel: 10,
+    storageLocation: '',
+  })
+
+  const [adjustTarget, setAdjustTarget] = useState(null)
+  const [adjustForm, setAdjustForm] = useState({ adjustmentType: 'IN', quantity: 1, reason: '' })
+
+  const [rmModal, setRmModal] = useState(false)
+  const [rmForm, setRmForm] = useState({
+    materialName: '',
+    materialCode: '',
+    category: '',
+    unit: 'kg',
+    description: '',
+  })
+
+  const [prodModal, setProdModal] = useState(false)
+  const [prodForm, setProdForm] = useState({
+    productName: '',
+    productCode: '',
+    category: '',
+    unit: 'piece',
+    basePrice: 0,
+    sellingPrice: 0,
+    description: '',
+  })
+
+  const loadData = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      if (tab === 'stock') {
+        const params = { page, limit: 15 }
+        if (lowStockOnly) params.lowStock = true
+        if (search.trim()) params.search = search.trim()
+        const { data } = await api.get('/inventory', { params })
+        setInventory(data?.data?.inventory || [])
+        setPagination(data?.data?.pagination || null)
+      } else if (tab === 'movements') {
+        const { data } = await api.get('/inventory/movements', { params: { page, limit: 15 } })
+        setMovements(data?.data?.movements || [])
+        setPagination(data?.data?.pagination || null)
+      } else if (tab === 'materials') {
+        const { data } = await api.get('/raw-materials', { params: { page, limit: 20 } })
+        setRawMaterials(data?.data?.rawMaterials || [])
+        setPagination(data?.data?.pagination || null)
+      } else if (tab === 'products') {
+        const { data } = await api.get('/products', { params: { page, limit: 20 } })
+        setProducts(data?.data?.products || [])
+        setPagination(data?.data?.pagination || null)
+      }
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to load inventory data.'))
+    } finally {
+      setLoading(false)
+    }
+  }, [tab, page, lowStockOnly, search])
+
+  useEffect(() => {
+    loadData()
+  }, [loadData])
+
+  useEffect(() => {
+    if (!canManage) return
+    Promise.all([
+      api.get('/clusters', { params: { limit: 50, isActive: true } }).catch(() => null),
+      api.get('/raw-materials', { params: { limit: 100 } }).catch(() => null),
+      api.get('/product-categories', { params: { limit: 100 } }).catch(() => null),
+    ]).then(([cRes, rmRes, catRes]) => {
+      if (cRes) setClusters(cRes.data?.data?.clusters || [])
+      if (rmRes) setRawMaterials(rmRes.data?.data?.rawMaterials || [])
+      if (catRes) setCategories(catRes.data?.data?.categories || catRes.data?.data?.productCategories || [])
+    })
+  }, [canManage])
+
+  const handleInitStock = async (e) => {
+    e.preventDefault()
+    setError('')
+    try {
+      await api.post('/inventory', {
+        cluster: initForm.cluster,
+        rawMaterial: initForm.rawMaterial,
+        quantityOnHand: Number(initForm.quantityOnHand || 0),
+        reorderLevel: Number(initForm.reorderLevel || 0),
+        storageLocation: initForm.storageLocation.trim() || undefined,
+      })
+      setNotice('Inventory initialized.')
+      setInitModal(false)
+      loadData()
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to initialize inventory.'))
+    }
+  }
+
+  const handleAdjustStock = async (e) => {
+    e.preventDefault()
+    if (!adjustTarget) return
+    setError('')
+    try {
+      await api.patch(`/inventory/${adjustTarget._id}/adjust`, {
+        adjustmentType: adjustForm.adjustmentType,
+        quantity: Number(adjustForm.quantity),
+        reason: adjustForm.reason.trim(),
+      })
+      setNotice('Stock adjusted.')
+      setAdjustTarget(null)
+      loadData()
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to adjust stock.'))
+    }
+  }
+
+  const handleCreateRawMaterial = async (e) => {
+    e.preventDefault()
+    setError('')
+    try {
+      await api.post('/raw-materials', {
+        materialName: rmForm.materialName.trim(),
+        materialCode: rmForm.materialCode.trim().toUpperCase(),
+        category: rmForm.category.trim() || undefined,
+        unit: rmForm.unit,
+        description: rmForm.description.trim() || undefined,
+      })
+      setNotice(`Raw material "${rmForm.materialName}" created.`)
+      setRmModal(false)
+      loadData()
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to create raw material.'))
+    }
+  }
+
+  const handleCreateProduct = async (e) => {
+    e.preventDefault()
+    setError('')
+    try {
+      await api.post('/products', {
+        productName: prodForm.productName.trim(),
+        productCode: prodForm.productCode.trim().toUpperCase(),
+        category: prodForm.category,
+        unit: prodForm.unit,
+        basePrice: Number(prodForm.basePrice),
+        sellingPrice: Number(prodForm.sellingPrice),
+        description: prodForm.description.trim() || undefined,
+      })
+      setNotice(`Product "${prodForm.productName}" created.`)
+      setProdModal(false)
+      loadData()
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to create product.'))
+    }
+  }
+
+  return (
+    <section className="kt-page">
+      <PageHeader
+        kicker="Resources / Inventory"
+        title="Inventory & Catalog"
+        subtitle="Cluster raw-material balances, stock reservations, movement ledger, and product catalog."
+        actions={
+          canManage && (
+            <>
+              {tab === 'stock' && (
+                <button
+                  type="button"
+                  className="kt-btn kt-btn-primary"
+                  onClick={() => {
+                    setInitForm({
+                      cluster: clusters[0]?._id || '',
+                      rawMaterial: rawMaterials[0]?._id || '',
+                      quantityOnHand: 0,
+                      reorderLevel: 10,
+                      storageLocation: '',
+                    })
+                    setInitModal(true)
+                  }}
+                >
+                  + Initialize Stock
+                </button>
+              )}
+              {tab === 'materials' && (
+                <button
+                  type="button"
+                  className="kt-btn kt-btn-primary"
+                  onClick={() => {
+                    setRmForm({ materialName: '', materialCode: '', category: '', unit: 'kg', description: '' })
+                    setRmModal(true)
+                  }}
+                >
+                  + New Raw Material
+                </button>
+              )}
+              {tab === 'products' && (
+                <button
+                  type="button"
+                  className="kt-btn kt-btn-primary"
+                  onClick={() => {
+                    setProdForm({
+                      productName: '',
+                      productCode: '',
+                      category: categories[0]?._id || '',
+                      unit: 'piece',
+                      basePrice: 0,
+                      sellingPrice: 0,
+                      description: '',
+                    })
+                    setProdModal(true)
+                  }}
+                >
+                  + New Product
+                </button>
+              )}
+            </>
+          )
+        }
+      />
+
+      <AlertBanner tone="error" message={error} onClose={() => setError('')} />
+      <AlertBanner tone="success" message={notice} onClose={() => setNotice('')} />
+
+      <div className="kt-tabs">
+        <button
+          type="button"
+          className={`kt-tab${tab === 'stock' ? ' is-active' : ''}`}
+          onClick={() => {
+            setTab('stock')
+            setPage(1)
+          }}
+        >
+          Stock Levels
+        </button>
+        <button
+          type="button"
+          className={`kt-tab${tab === 'movements' ? ' is-active' : ''}`}
+          onClick={() => {
+            setTab('movements')
+            setPage(1)
+          }}
+        >
+          Movement Ledger
+        </button>
+        <button
+          type="button"
+          className={`kt-tab${tab === 'materials' ? ' is-active' : ''}`}
+          onClick={() => {
+            setTab('materials')
+            setPage(1)
+          }}
+        >
+          Raw Materials
+        </button>
+        <button
+          type="button"
+          className={`kt-tab${tab === 'products' ? ' is-active' : ''}`}
+          onClick={() => {
+            setTab('products')
+            setPage(1)
+          }}
+        >
+          Products
+        </button>
+      </div>
+
+      {tab === 'stock' && (
+        <div className="kt-toolbar">
+          <input
+            className="kt-input kt-search"
+            placeholder="Search material or storage location…"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value)
+              setPage(1)
+            }}
+          />
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: '0.84rem' }}>
+            <input
+              type="checkbox"
+              checked={lowStockOnly}
+              onChange={(e) => {
+                setLowStockOnly(e.target.checked)
+                setPage(1)
+              }}
+            />
+            Low-stock alerts only
+          </label>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="kt-card">Loading {tab}…</div>
+      ) : tab === 'stock' ? (
+        inventory.length === 0 ? (
+          <EmptyState title="No inventory records" description="Initialize raw material stock for a cluster." />
+        ) : (
+          <div className="kt-table-wrap">
+            <table className="kt-table">
+              <thead>
+                <tr>
+                  <th>Material</th>
+                  <th>Cluster</th>
+                  <th>On Hand</th>
+                  <th>Reserved</th>
+                  <th>Available</th>
+                  <th>Status</th>
+                  {canManage && <th>Actions</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {inventory.map((inv) => {
+                  const isLow = (inv.availableQuantity ?? 0) <= (inv.reorderLevel ?? 0)
+                  return (
+                    <tr key={inv._id}>
+                      <td>
+                        <span className="kt-cell-main">{inv.rawMaterial?.materialName || 'Material'}</span>
+                        <span className="kt-cell-sub kt-mono">
+                          {inv.rawMaterial?.materialCode} · {inv.storageLocation || 'Main store'}
+                        </span>
+                      </td>
+                      <td>{inv.cluster?.clusterName || '—'}</td>
+                      <td className="kt-mono">
+                        {inv.quantityOnHand} {inv.rawMaterial?.unit}
+                      </td>
+                      <td className="kt-mono">{inv.reservedQuantity}</td>
+                      <td className="kt-mono">
+                        <b>{inv.availableQuantity}</b> {inv.rawMaterial?.unit}
+                      </td>
+                      <td>
+                        <StatusBadge value={isLow ? 'INSUFFICIENT' : 'SUFFICIENT'} />
+                      </td>
+                      {canManage && (
+                        <td>
+                          <button
+                            type="button"
+                            className="kt-btn kt-btn-secondary kt-btn-sm"
+                            onClick={() => {
+                              setAdjustTarget(inv)
+                              setAdjustForm({ adjustmentType: 'IN', quantity: 1, reason: '' })
+                            }}
+                          >
+                            Adjust
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )
+      ) : tab === 'movements' ? (
+        movements.length === 0 ? (
+          <EmptyState title="No movements recorded" description="Stock receipts, adjustments, and issues appear here." />
+        ) : (
+          <div className="kt-table-wrap">
+            <table className="kt-table">
+              <thead>
+                <tr>
+                  <th>When</th>
+                  <th>Material</th>
+                  <th>Type</th>
+                  <th>Qty</th>
+                  <th>Balance</th>
+                  <th>Reason</th>
+                </tr>
+              </thead>
+              <tbody>
+                {movements.map((m) => (
+                  <tr key={m._id}>
+                    <td>{formatDateTime(m.createdAt)}</td>
+                    <td>
+                      <span className="kt-cell-main">{m.rawMaterial?.materialName || '—'}</span>
+                      <span className="kt-cell-sub">{m.cluster?.clusterName || ''}</span>
+                    </td>
+                    <td>
+                      <StatusBadge value={m.movementType} tone="brass" />
+                    </td>
+                    <td className="kt-mono">{m.quantity}</td>
+                    <td className="kt-mono">
+                      {m.previousQuantity} → {m.newQuantity}
+                    </td>
+                    <td>{m.reason || m.referenceType}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      ) : tab === 'materials' ? (
+        rawMaterials.length === 0 ? (
+          <EmptyState title="No raw materials" description="Add raw materials to track cluster stock." />
+        ) : (
+          <div className="kt-table-wrap">
+            <table className="kt-table">
+              <thead>
+                <tr>
+                  <th>Material</th>
+                  <th>Code</th>
+                  <th>Category</th>
+                  <th>Unit</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rawMaterials.map((rm) => (
+                  <tr key={rm._id}>
+                    <td className="kt-cell-main">{rm.materialName}</td>
+                    <td className="kt-mono">{rm.materialCode}</td>
+                    <td>{rm.category || '—'}</td>
+                    <td className="kt-mono">{rm.unit}</td>
+                    <td>
+                      <StatusBadge value={rm.isActive ? 'ACTIVE' : 'INACTIVE'} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      ) : products.length === 0 ? (
+        <EmptyState title="No products" description="Add products to create customer orders and recipes." />
+      ) : (
+        <div className="kt-table-wrap">
+          <table className="kt-table">
+            <thead>
+              <tr>
+                <th>Product</th>
+                <th>Code</th>
+                <th>Base Price</th>
+                <th>Selling Price</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {products.map((p) => (
+                <tr key={p._id}>
+                  <td className="kt-cell-main">{p.productName}</td>
+                  <td className="kt-mono">{p.productCode}</td>
+                  <td className="kt-mono">{formatCurrency(p.basePrice)}</td>
+                  <td className="kt-mono">{formatCurrency(p.sellingPrice)}</td>
+                  <td>
+                    <StatusBadge value={p.isActive ? 'ACTIVE' : 'INACTIVE'} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <PaginationBar pagination={pagination} onPageChange={setPage} />
+
+      {/* Init Stock Modal */}
+      <Modal
+        open={initModal}
+        title="Initialize Cluster Inventory"
+        onClose={() => setInitModal(false)}
+        footer={
+          <>
+            <button type="button" className="kt-btn kt-btn-secondary" onClick={() => setInitModal(false)}>
+              Cancel
+            </button>
+            <button type="submit" form="init-inv-form" className="kt-btn kt-btn-primary">
+              Initialize
+            </button>
+          </>
+        }
+      >
+        <form id="init-inv-form" className="kt-form-grid" onSubmit={handleInitStock}>
+          <div className="kt-field">
+            <label>Cluster *</label>
+            <select
+              className="kt-select"
+              required
+              value={initForm.cluster}
+              onChange={(e) => setInitForm({ ...initForm, cluster: e.target.value })}
+            >
+              <option value="">Select cluster…</option>
+              {clusters.map((c) => (
+                <option key={c._id} value={c._id}>
+                  {c.clusterName}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="kt-field">
+            <label>Raw Material *</label>
+            <select
+              className="kt-select"
+              required
+              value={initForm.rawMaterial}
+              onChange={(e) => setInitForm({ ...initForm, rawMaterial: e.target.value })}
+            >
+              <option value="">Select raw material…</option>
+              {rawMaterials.map((rm) => (
+                <option key={rm._id} value={rm._id}>
+                  {rm.materialName} ({rm.unit})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="kt-field">
+            <label>Opening Qty</label>
+            <input
+              type="number"
+              min={0}
+              step="0.01"
+              className="kt-input"
+              value={initForm.quantityOnHand}
+              onChange={(e) => setInitForm({ ...initForm, quantityOnHand: e.target.value })}
+            />
+          </div>
+          <div className="kt-field">
+            <label>Reorder Level</label>
+            <input
+              type="number"
+              min={0}
+              step="0.01"
+              className="kt-input"
+              value={initForm.reorderLevel}
+              onChange={(e) => setInitForm({ ...initForm, reorderLevel: e.target.value })}
+            />
+          </div>
+          <div className="kt-field is-full">
+            <label>Storage Location</label>
+            <input
+              className="kt-input"
+              value={initForm.storageLocation}
+              onChange={(e) => setInitForm({ ...initForm, storageLocation: e.target.value })}
+            />
+          </div>
+        </form>
+      </Modal>
+
+      {/* Adjust Stock Modal */}
+      <Modal
+        open={Boolean(adjustTarget)}
+        title={`Adjust Stock · ${adjustTarget?.rawMaterial?.materialName || ''}`}
+        onClose={() => setAdjustTarget(null)}
+        footer={
+          <>
+            <button type="button" className="kt-btn kt-btn-secondary" onClick={() => setAdjustTarget(null)}>
+              Cancel
+            </button>
+            <button type="submit" form="adjust-inv-form" className="kt-btn kt-btn-primary">
+              Apply Adjustment
+            </button>
+          </>
+        }
+      >
+        <form id="adjust-inv-form" className="kt-form-grid" onSubmit={handleAdjustStock}>
+          <div className="kt-field">
+            <label>Type</label>
+            <select
+              className="kt-select"
+              value={adjustForm.adjustmentType}
+              onChange={(e) => setAdjustForm({ ...adjustForm, adjustmentType: e.target.value })}
+            >
+              <option value="IN">IN (Add Stock)</option>
+              <option value="OUT">OUT (Deduct Stock)</option>
+            </select>
+          </div>
+          <div className="kt-field">
+            <label>Quantity *</label>
+            <input
+              type="number"
+              min={0.0001}
+              step="any"
+              className="kt-input"
+              required
+              value={adjustForm.quantity}
+              onChange={(e) => setAdjustForm({ ...adjustForm, quantity: e.target.value })}
+            />
+          </div>
+          <div className="kt-field is-full">
+            <label>Reason *</label>
+            <input
+              className="kt-input"
+              required
+              placeholder="Cycle count correction, damaged material, etc."
+              value={adjustForm.reason}
+              onChange={(e) => setAdjustForm({ ...adjustForm, reason: e.target.value })}
+            />
+          </div>
+        </form>
+      </Modal>
+
+      {/* Raw Material Modal */}
+      <Modal
+        open={rmModal}
+        title="New Raw Material"
+        onClose={() => setRmModal(false)}
+        footer={
+          <>
+            <button type="button" className="kt-btn kt-btn-secondary" onClick={() => setRmModal(false)}>
+              Cancel
+            </button>
+            <button type="submit" form="rm-form" className="kt-btn kt-btn-primary">
+              Create Raw Material
+            </button>
+          </>
+        }
+      >
+        <form id="rm-form" className="kt-form-grid" onSubmit={handleCreateRawMaterial}>
+          <div className="kt-field">
+            <label>Material Name *</label>
+            <input
+              className="kt-input"
+              required
+              value={rmForm.materialName}
+              onChange={(e) => setRmForm({ ...rmForm, materialName: e.target.value })}
+            />
+          </div>
+          <div className="kt-field">
+            <label>Material Code *</label>
+            <input
+              className="kt-input"
+              required
+              placeholder="RM-COTTON-01"
+              value={rmForm.materialCode}
+              onChange={(e) => setRmForm({ ...rmForm, materialCode: e.target.value })}
+            />
+          </div>
+          <div className="kt-field">
+            <label>Unit *</label>
+            <select
+              className="kt-select"
+              value={rmForm.unit}
+              onChange={(e) => setRmForm({ ...rmForm, unit: e.target.value })}
+            >
+              {UNITS.map((u) => (
+                <option key={u} value={u}>
+                  {u}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="kt-field">
+            <label>Category</label>
+            <input
+              className="kt-input"
+              value={rmForm.category}
+              onChange={(e) => setRmForm({ ...rmForm, category: e.target.value })}
+            />
+          </div>
+        </form>
+      </Modal>
+
+      {/* Product Modal */}
+      <Modal
+        open={prodModal}
+        title="New Product"
+        onClose={() => setProdModal(false)}
+        footer={
+          <>
+            <button type="button" className="kt-btn kt-btn-secondary" onClick={() => setProdModal(false)}>
+              Cancel
+            </button>
+            <button type="submit" form="prod-form" className="kt-btn kt-btn-primary">
+              Create Product
+            </button>
+          </>
+        }
+      >
+        <form id="prod-form" className="kt-form-grid" onSubmit={handleCreateProduct}>
+          <div className="kt-field">
+            <label>Product Name *</label>
+            <input
+              className="kt-input"
+              required
+              value={prodForm.productName}
+              onChange={(e) => setProdForm({ ...prodForm, productName: e.target.value })}
+            />
+          </div>
+          <div className="kt-field">
+            <label>Product Code *</label>
+            <input
+              className="kt-input"
+              required
+              placeholder="PRD-001"
+              value={prodForm.productCode}
+              onChange={(e) => setProdForm({ ...prodForm, productCode: e.target.value })}
+            />
+          </div>
+          <div className="kt-field">
+            <label>Category *</label>
+            <select
+              className="kt-select"
+              required
+              value={prodForm.category}
+              onChange={(e) => setProdForm({ ...prodForm, category: e.target.value })}
+            >
+              <option value="">Select category…</option>
+              {categories.map((c) => (
+                <option key={c._id} value={c._id}>
+                  {c.categoryName || c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="kt-field">
+            <label>Unit</label>
+            <select
+              className="kt-select"
+              value={prodForm.unit}
+              onChange={(e) => setProdForm({ ...prodForm, unit: e.target.value })}
+            >
+              {UNITS.map((u) => (
+                <option key={u} value={u}>
+                  {u}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="kt-field">
+            <label>Base Price (₹) *</label>
+            <input
+              type="number"
+              min={0}
+              step="0.01"
+              className="kt-input"
+              required
+              value={prodForm.basePrice}
+              onChange={(e) => setProdForm({ ...prodForm, basePrice: e.target.value })}
+            />
+          </div>
+          <div className="kt-field">
+            <label>Selling Price (₹) *</label>
+            <input
+              type="number"
+              min={0}
+              step="0.01"
+              className="kt-input"
+              required
+              value={prodForm.sellingPrice}
+              onChange={(e) => setProdForm({ ...prodForm, sellingPrice: e.target.value })}
+            />
+          </div>
+        </form>
+      </Modal>
+    </section>
+  )
+}

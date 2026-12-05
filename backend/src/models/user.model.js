@@ -34,8 +34,33 @@ const userSchema = new mongoose.Schema(
     },
     password: {
       type: String,
-      required: [true, 'Password is required.'],
+      required: [
+        function isPasswordRequired() {
+          return !this.googleId && this.authProvider === 'local';
+        },
+        'Password is required.',
+      ],
       select: false,
+    },
+    authProvider: {
+      type: String,
+      enum: ['local', 'google', 'both'],
+      default: 'local',
+    },
+    googleId: {
+      type: String,
+      unique: true,
+      sparse: true,
+      trim: true,
+    },
+    avatar: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    emailVerified: {
+      type: Boolean,
+      default: false,
     },
     role: {
       type: String,
@@ -77,6 +102,9 @@ userSchema.pre('save', async function hashPassword() {
  * @returns {Promise<boolean>}
  */
 userSchema.methods.comparePassword = function comparePassword(candidatePassword) {
+  if (!this.password) {
+    return Promise.resolve(false);
+  }
   return bcrypt.compare(candidatePassword, this.password);
 };
 

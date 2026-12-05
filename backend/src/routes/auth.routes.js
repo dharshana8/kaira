@@ -1,20 +1,29 @@
 import { Router } from 'express';
-import { getMe, login, register } from '../controllers/auth.controller.js';
+import {
+  createGoogleLoginHandler,
+  getGoogleConfig,
+  getMe,
+  login,
+  register,
+} from '../controllers/auth.controller.js';
 import { authenticate, optionalAuthenticate } from '../middleware/auth.middleware.js';
 import { createLoginRateLimiter } from '../middleware/rateLimit.middleware.js';
 
 /**
  * Creates the authentication router.
  *
- * @param {{ loginRateLimitMax?: number }} [options]
+ * @param {{ loginRateLimitMax?: number, verifyGoogleFn?: Function }} [options]
  * @returns {import('express').Router}
  */
-export function createAuthRouter({ loginRateLimitMax } = {}) {
+export function createAuthRouter({ loginRateLimitMax, verifyGoogleFn } = {}) {
   const router = Router();
   const loginRateLimiter = createLoginRateLimiter({ max: loginRateLimitMax });
+  const googleLogin = createGoogleLoginHandler(verifyGoogleFn);
 
   router.post('/register', optionalAuthenticate, register);
   router.post('/login', loginRateLimiter, login);
+  router.get('/google/config', getGoogleConfig);
+  router.post('/google', loginRateLimiter, googleLogin);
   router.get('/me', authenticate, getMe);
 
   return router;

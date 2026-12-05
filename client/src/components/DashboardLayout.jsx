@@ -1,0 +1,297 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Outlet, useLocation, useNavigate } from 'react-router-dom'
+import api from '../api/client.js'
+import { formatUserRole, useAuth } from '../context/AuthContext.jsx'
+import { AppSidebarNav, KOTTRAVAI_SECTIONS } from './AppSidebarNav.jsx'
+import { fireConfetti } from './ConfettiCannon.jsx'
+
+const DEFAULT_WORKSPACE = {
+  id: 'kottravai-default',
+  name: 'Kottravai Cluster',
+  meta: 'Manufacturing workspace',
+  mono: 'KC',
+}
+
+function makeMono(name = 'Kottravai Cluster') {
+  const words = String(name).trim().split(/\s+/).filter(Boolean)
+  if (words.length === 0) return 'KC'
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase()
+  return (words[0][0] + words[1][0]).toUpperCase()
+}
+
+export default function DashboardLayout() {
+  const { user, logout } = useAuth()
+  const location = useLocation()
+  const navigate = useNavigate()
+
+  const [workspaces, setWorkspaces] = useState([DEFAULT_WORKSPACE])
+  const [workspaceId, setWorkspaceId] = useState(DEFAULT_WORKSPACE.id)
+  const [lowStockCount, setLowStockCount] = useState(0)
+
+  const activeItem = useMemo(() => {
+    const all = KOTTRAVAI_SECTIONS.flatMap((s) => s.items)
+    return all.find((item) => location.pathname.startsWith(item.path)) || all[0]
+  }, [location.pathname])
+
+  const activeSection = useMemo(() => {
+    return (
+      KOTTRAVAI_SECTIONS.find((s) => s.items.some((i) => i.id === activeItem.id))?.label ||
+      'WORKSPACE'
+    )
+  }, [activeItem.id])
+
+  useEffect(() => {
+    if (sessionStorage.getItem('kottravai_just_logged_in') === '1') {
+      sessionStorage.removeItem('kottravai_just_logged_in')
+      const timer = window.setTimeout(() => {
+        fireConfetti({ originX: 0.55, originY: 0.35 })
+      }, 220)
+      return () => window.clearTimeout(timer)
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+
+    async function loadSidebarMeta() {
+      const requests = []
+
+      if (user?.role === 'SUPER_ADMIN' || user?.role === 'CLUSTER_MANAGER') {
+        requests.push(
+          api
+            .get('/clusters', { params: { limit: 10, isActive: true } })
+            .then(({ data }) => {
+              const list = data?.data?.clusters || []
+              if (!cancelled && list.length > 0) {
+                const mapped = list.map((c) => ({
+                  id: c._id,
+                  name: c.clusterName || c.name || 'Cluster',
+                  meta:
+                    [c.village, c.district, c.state].filter(Boolean).join(', ') ||
+                    c.clusterCode ||
+                    'Manufacturing workspace',
+                  mono: makeMono(c.clusterName || c.name || 'KC'),
+                }))
+                setWorkspaces(mapped)
+                setWorkspaceId((prev) =>
+                  mapped.some((w) => w.id === prev) ? prev : mapped[0].id
+                )
+              }
+            })
+            .catch(() => {})
+        )
+      }
+
+      requests.push(
+        api
+          .get('/inventory/low-stock', { params: { limit: 1 } })
+          .then(({ data }) => {
+            const total =
+              data?.data?.pagination?.total ??
+              data?.data?.total ??
+              data?.data?.inventory?.length ??
+              data?.data?.items?.length ??
+              0
+            if (!cancelled) setLowStockCount(Number(total) || 0)
+          })
+          .catch(() => {})
+      )
+
+      await Promise.all(requests)
+    }
+
+    loadSidebarMeta()
+    return () => {
+      cancelled = true
+    }
+  }, [user?.role])
+
+  const activeWorkspace =
+    workspaces.find((w) => w.id === workspaceId) || workspaces[0] || DEFAULT_WORKSPACE
+
+  const handleNavigate = (item) => {
+    if (item?.path) {
+      navigate(item.path)
+    }
+  }
+
+  const handleLogout = () => {
+    logout()
+    navigate('/login', { replace: true })
+  }
+
+  return (
+    <div className="kt-shell">
+      <style>{shellCss}</style>
+      <AppSidebarNav
+        workspaces={workspaces}
+        workspaceId={workspaceId}
+        onWorkspaceChange={setWorkspaceId}
+        sections={KOTTRAVAI_SECTIONS}
+        activeId={activeItem.id}
+        badges={lowStockCount > 0 ? { inventory: lowStockCount } : {}}
+        user={{
+          name: user?.name || 'Admin User',
+          role: formatUserRole(user?.role),
+          avatar: user?.avatar || '',
+        }}
+        onNavigate={handleNavigate}
+        onLogout={handleLogout}
+      />
+      <div className="kt-content-col">
+        <header className="kt-topbar" aria-label="Workspace top navigation">
+          <div className="kt-topbar-left">
+            <span className="kt-topbar-sec">{activeSection}</span>
+            <span className="kt-topbar-sep">/</span>
+            <b className="kt-topbar-page">{activeItem.label}</b>
+          </div>
+          <div className="kt-topbar-right">
+            <span className="kt-topbar-pill" title={activeWorkspace.meta}>
+              <i>{activeWorkspace.mono}</i>
+              <span>{activeWorkspace.name}</span>
+            </span>
+            {lowStockCount > 0 && (
+              <button
+                type="button"
+                className="kt-topbar-alert"
+                onClick={() => navigate('/inventory')}
+              >
+                {lowStockCount} low stock
+              </button>
+            )}
+            <span className="kt-topbar-role">{formatUserRole(user?.role)}</span>
+          </div>
+        </header>
+
+        <main className="kt-main" key={location.pathname}>
+          <Outlet context={{ activeWorkspace, activeItem }} />
+        </main>
+      </div>
+    </div>
+  )
+}
+
+const sans = `ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif`
+const mono = `ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace`
+
+const shellCss = `
+.kt-shell {
+  display: flex;
+  min-height: 100vh;
+  margin: 0;
+  padding: 0;
+  background: #f3efe5;
+  color: #10241c;
+  font: 400 14px/1.45 ${sans};
+}
+.kt-shell *, .kt-shell *::before, .kt-shell *::after {
+  box-sizing: border-box;
+}
+.kt-content-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.kt-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 58px;
+  padding: 0 40px;
+  background: rgba(243, 239, 229, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid #e0d9c8;
+}
+.kt-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.kt-topbar-sec {
+  font: 600 0.7rem/1 ${mono};
+  letter-spacing: 0.08em;
+  color: #5b6b61;
+}
+.kt-topbar-sep {
+  color: #9aab9f;
+}
+.kt-topbar-page {
+  font: 600 0.9rem/1 ${sans};
+  color: #10241c;
+}
+.kt-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.kt-topbar-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px 4px 4px;
+  border: 1px solid #dfd7c5;
+  border-radius: 9999px;
+  background: #fbf9f3;
+  font: 500 0.78rem/1 ${sans};
+  color: #10241c;
+}
+.kt-topbar-pill i {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: #10241c;
+  color: #c9a35c;
+  font: 700 0.65rem/1 ${mono};
+  font-style: normal;
+}
+.kt-topbar-alert {
+  padding: 5px 10px;
+  border: 1px solid #dfc99c;
+  border-radius: 9999px;
+  background: #faeccf;
+  color: #6b4e16;
+  font: 600 0.72rem/1 ${mono};
+  cursor: pointer;
+}
+.kt-topbar-role {
+  font: 500 0.72rem/1 ${mono};
+  color: #5b6b61;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: #eae4d4;
+}
+.kt-main {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 28px 40px 80px;
+}
+@media (max-width: 860px) {
+  .kt-shell {
+    display: block;
+  }
+  .kt-topbar {
+    padding: 0 16px;
+    height: auto;
+    min-height: 50px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+  .kt-topbar-role {
+    display: none;
+  }
+  .kt-main {
+    padding: 20px 16px 60px;
+  }
+}
+`

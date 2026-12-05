@@ -56,6 +56,14 @@ export function validateEnv(sourceEnv = process.env) {
 
   const jwtExpiresIn = sourceEnv.JWT_EXPIRES_IN?.trim() || '1d';
 
+  const googleClientId = sourceEnv.GOOGLE_CLIENT_ID?.trim() || '';
+  const googleClientSecret = sourceEnv.GOOGLE_CLIENT_SECRET?.trim() || '';
+  const googleRedirectUri = sourceEnv.GOOGLE_REDIRECT_URI?.trim() || '';
+  const googleAllowedDomains = (sourceEnv.GOOGLE_ALLOWED_DOMAINS || '')
+    .split(',')
+    .map((d) => d.trim().toLowerCase())
+    .filter(Boolean);
+
   return Object.freeze({
     nodeEnv,
     port,
@@ -63,6 +71,10 @@ export function validateEnv(sourceEnv = process.env) {
     corsOrigin,
     jwtSecret,
     jwtExpiresIn,
+    googleClientId,
+    googleClientSecret,
+    googleRedirectUri,
+    googleAllowedDomains,
   });
 }
 

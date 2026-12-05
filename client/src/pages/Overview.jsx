@@ -1,0 +1,525 @@
+import { useEffect, useState } from 'react'
+import { useNavigate, useOutletContext } from 'react-router-dom'
+import api from '../api/client.js'
+import { formatUserRole, useAuth } from '../context/AuthContext.jsx'
+
+export default function Overview() {
+  const { user } = useAuth()
+  const { activeWorkspace } = useOutletContext() || {}
+  const navigate = useNavigate()
+  const isArtisan = user?.role === 'ARTISAN'
+
+  const [loading, setLoading] = useState(true)
+  const [metrics, setMetrics] = useState({
+    totalOrders: 0,
+    activeBatches: 0,
+    totalArtisans: 0,
+    lowStockItems: 0,
+    recentOrders: [],
+    lowStockList: [],
+    productionSummary: null,
+    myAssignments: [],
+    myAttendance: [],
+  })
+
+  useEffect(() => {
+    let cancelled = false
+
+    async function loadOverview() {
+      setLoading(true)
+      const next = {
+        totalOrders: 0,
+        activeBatches: 0,
+        totalArtisans: 0,
+        lowStockItems: 0,
+        recentOrders: [],
+        lowStockList: [],
+        productionSummary: null,
+        myAssignments: [],
+        myAttendance: [],
+      }
+
+      const clusterParam =
+        activeWorkspace?.id && activeWorkspace.id !== 'kottravai-default'
+          ? activeWorkspace.id
+          : undefined
+
+      const calls = isArtisan
+        ? [
+            api
+              .get('/production/assignments', { params: { limit: 5 } })
+              .then(({ data }) => {
+                next.myAssignments = data?.data?.assignments || []
+                next.activeBatches = data?.data?.pagination?.total ?? next.myAssignments.length
+              })
+              .catch(() => {}),
+            api
+              .get('/attendance/my', { params: { limit: 5 } })
+              .then(({ data }) => {
+                next.myAttendance = data?.data?.records || []
+              })
+              .catch(() => {}),
+            api
+              .get('/inventory/low-stock', { params: { limit: 5 } })
+              .then(({ data }) => {
+                const payload = data?.data || {}
+                const items = payload.inventory || payload.items || []
+                next.lowStockItems = payload.pagination?.total ?? items.length
+                next.lowStockList = items
+              })
+              .catch(() => {}),
+          ]
+        : [
+            api
+              .get('/orders', { params: { limit: 5, ...(clusterParam ? { cluster: clusterParam } : {}) } })
+              .then(({ data }) => {
+                const payload = data?.data || {}
+                next.totalOrders = payload.pagination?.total ?? payload.orders?.length ?? 0
+                next.recentOrders = payload.orders || []
+              })
+              .catch(() => {}),
+
+            api
+              .get('/production/reports/summary', {
+                params: clusterParam ? { cluster: clusterParam } : {},
+              })
+              .then(({ data }) => {
+                const summary = data?.data || null
+                next.productionSummary = summary
+                const batches = summary?.batchesByStatus || summary?.batches || {}
+                next.activeBatches =
+                  (batches.IN_PROGRESS ?? batches.inProgress ?? 0) +
+                  (batches.PLANNED ?? batches.planned ?? 0) +
+                  (batches.READY ?? 0)
+              })
+              .catch(() => {}),
+
+            api
+              .get('/inventory/low-stock', {
+                params: { limit: 5, ...(clusterParam ? { cluster: clusterParam } : {}) },
+              })
+              .then(({ data }) => {
+                const payload = data?.data || {}
+                const items = payload.inventory || payload.items || []
+                next.lowStockItems = payload.pagination?.total ?? payload.total ?? items.length
+                next.lowStockList = items
+              })
+              .catch(() => {}),
+
+            api
+              .get('/artisans', {
+                params: { limit: 1, ...(clusterParam ? { cluster: clusterParam } : {}) },
+              })
+              .then(({ data }) => {
+                const payload = data?.data || {}
+                next.totalArtisans = payload.pagination?.total ?? payload.artisans?.length ?? 0
+              })
+              .catch(() => {}),
+          ]
+
+      await Promise.all(calls)
+      if (!cancelled) {
+        setMetrics(next)
+        setLoading(false)
+      }
+    }
+
+    loadOverview()
+    return () => {
+      cancelled = true
+    }
+  }, [activeWorkspace?.id, isArtisan])
+
+  const pipelineBars = isArtisan
+    ? [
+        { label: 'Assignments', primary: Math.min(100, Math.max(16, metrics.myAssignments.length * 18)), secondary: 40 },
+        { label: 'Shifts Logged', primary: Math.min(100, Math.max(16, metrics.myAttendance.length * 18)), secondary: 55 },
+        { label: 'Stock Alerts', primary: Math.min(100, Math.max(10, metrics.lowStockItems * 15)), secondary: 20 },
+        { label: 'Active', primary: metrics.myAttendance[0]?.status === 'CHECKED_IN' ? 92 : 32, secondary: 48 },
+      ]
+    : [
+        { label: 'Orders', primary: Math.min(100, Math.max(12, metrics.totalOrders * 12)), secondary: 28 },
+        { label: 'Batches', primary: Math.min(100, Math.max(12, metrics.activeBatches * 14)), secondary: 42 },
+        { label: 'Artisans', primary: Math.min(100, Math.max(16, metrics.totalArtisans * 8)), secondary: 55 },
+        { label: 'Stock Alerts', primary: Math.min(100, Math.max(10, metrics.lowStockItems * 15)), secondary: 20 },
+      ]
+
+  const latestShift = metrics.myAttendance[0]
+
+  return (
+    <div className="kt-ov">
+      <style>{overviewCss}</style>
+
+      <header className="kt-ov-head">
+        <div>
+          <p className="kt-ov-k">
+            Workspace / Overview · {activeWorkspace?.name || 'Kottravai Cluster'}
+          </p>
+          <h1>Welcome back, {user?.name || 'Admin User'}</h1>
+        </div>
+        <button
+          type="button"
+          className="kt-ov-btn"
+          onClick={() => navigate(isArtisan ? '/attendance' : '/orders')}
+        >
+          {isArtisan ? 'Open Shift Attendance' : `Review Orders · ${metrics.totalOrders}`}
+        </button>
+      </header>
+
+      <section className="kt-ov-kpis" aria-label="Cluster snapshot">
+        {isArtisan ? (
+          <>
+            <article className="kt-ov-stat">
+              <span>TODAY&apos;S SHIFT</span>
+              <b>{loading ? '—' : latestShift?.status?.replaceAll('_', ' ') || 'NOT STARTED'}</b>
+              <small>{latestShift?.attendanceDate || 'Check in from Attendance'}</small>
+            </article>
+            <article className="kt-ov-stat">
+              <span>MY ASSIGNMENTS</span>
+              <b>{loading ? '—' : metrics.activeBatches}</b>
+              <small>Production batch allocations</small>
+            </article>
+            <article className="kt-ov-stat">
+              <span>RECENT SHIFTS</span>
+              <b>{loading ? '—' : metrics.myAttendance.length}</b>
+              <small>Attendance logs recorded</small>
+            </article>
+            <article className="kt-ov-stat">
+              <span>LOW STOCK ALERTS</span>
+              <b>{loading ? '—' : metrics.lowStockItems}</b>
+              <small>Cluster materials below reorder</small>
+            </article>
+          </>
+        ) : (
+          <>
+            <article className="kt-ov-stat">
+              <span>ACTIVE ORDERS</span>
+              <b>{loading ? '—' : metrics.totalOrders}</b>
+              <small>Customer fulfillment queue</small>
+            </article>
+            <article className="kt-ov-stat">
+              <span>PRODUCTION BATCHES</span>
+              <b>{loading ? '—' : metrics.activeBatches}</b>
+              <small>Planned, ready &amp; in-progress runs</small>
+            </article>
+            <article className="kt-ov-stat">
+              <span>ARTISAN WORKFORCE</span>
+              <b>{loading ? '—' : metrics.totalArtisans}</b>
+              <small>Registered cluster makers</small>
+            </article>
+            <article className="kt-ov-stat">
+              <span>LOW STOCK ALERTS</span>
+              <b>{loading ? '—' : metrics.lowStockItems}</b>
+              <small>Raw materials below reorder</small>
+            </article>
+          </>
+        )}
+      </section>
+
+      <section className="kt-ov-grid">
+        <div className="kt-ov-card kt-ov-maincard">
+          <span>CLUSTER OPERATIONS PULSE</span>
+          <b className="kt-ov-hero-num">
+            {loading
+              ? 'Loading…'
+              : isArtisan
+                ? `${metrics.activeBatches} assignments`
+                : `${metrics.totalArtisans} artisans`}
+            <small> · {formatUserRole(user?.role)}</small>
+          </b>
+          <em>
+            Signed in as {user?.email} (
+            {user?.authProvider === 'google' || user?.authProvider === 'both'
+              ? 'Google verified'
+              : 'Cluster credentials'}
+            )
+          </em>
+
+          <div className="kt-ov-bars" aria-label="Cluster operational load">
+            {pipelineBars.map((b) => (
+              <div key={b.label}>
+                <i style={{ height: `${b.primary}%` }} />
+                <i style={{ height: `${b.secondary}%` }} data-brass="" />
+                <span>{b.label}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="kt-ov-card">
+          <span>{isArtisan ? 'MY RECENT ASSIGNMENTS' : 'ATTENTION QUEUE'}</span>
+          {isArtisan ? (
+            metrics.myAssignments.length > 0 ? (
+              <ul>
+                {metrics.myAssignments.map((a) => (
+                  <li key={a._id}>
+                    <div>
+                      <b>{a.productionBatch?.batchNumber || 'Batch'}</b>
+                      <small>Assigned qty: {a.assignedQuantity}</small>
+                    </div>
+                    <div>
+                      <b>{a.status}</b>
+                      <small>Good: {a.goodQuantity ?? 0}</small>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="kt-ov-empty">
+                <b>Artisan workspace ready</b>
+                <p>
+                  Track your daily check-in/out and breaks in Attendance, or view your
+                  assigned production batches in Production.
+                </p>
+              </div>
+            )
+          ) : metrics.lowStockList.length > 0 ? (
+            <ul>
+              {metrics.lowStockList.map((item) => (
+                <li key={item._id}>
+                  <div>
+                    <b>{item.rawMaterial?.materialName || 'Raw Material'}</b>
+                    <small>{item.cluster?.clusterName || activeWorkspace?.name}</small>
+                  </div>
+                  <div>
+                    <b>
+                      {item.availableQuantity ?? item.quantityOnHand ?? 0}{' '}
+                      {item.rawMaterial?.unit || ''}
+                    </b>
+                    <small>Reorder: {item.reorderLevel ?? 0}</small>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : metrics.recentOrders.length > 0 ? (
+            <ul>
+              {metrics.recentOrders.map((order) => (
+                <li key={order._id}>
+                  <div>
+                    <b>{order.orderNumber || 'Order'}</b>
+                    <small>{order.customer?.customerName || 'Customer order'}</small>
+                  </div>
+                  <div>
+                    <b>{order.status}</b>
+                    <small>{order.priority || 'NORMAL'}</small>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="kt-ov-empty">
+              <b>Workspace ready</b>
+              <p>
+                Your Kottravai Cluster session is active. Select any module from the left
+                navigation to manage clusters, orders, inventory, production, and attendance.
+              </p>
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  )
+}
+
+const sans = `ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif`
+const mono = `ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace`
+const serif = `"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif`
+
+const overviewCss = `
+.kt-ov-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 20px;
+  margin: 0 0 24px;
+}
+.kt-ov-k {
+  margin: 0 0 8px;
+  font: 500 0.75rem/1 ${mono};
+  color: #5b6b61;
+}
+.kt-ov h1 {
+  margin: 0;
+  font: 400 2.25rem/1.05 ${serif};
+  letter-spacing: -0.025em;
+  color: #10241c;
+}
+.kt-ov-btn {
+  margin: 0;
+  padding: 11px 16px;
+  border: 0;
+  border-radius: 10px;
+  background: #10241c;
+  color: #ede7d6;
+  font: 600 0.8125rem/1 ${sans};
+  cursor: pointer;
+  white-space: nowrap;
+}
+.kt-ov-btn:hover {
+  background: #163026;
+}
+.kt-ov-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin: 0 0 18px;
+}
+.kt-ov-stat {
+  padding: 18px 20px;
+  border: 1px solid #e0d9c8;
+  border-radius: 16px;
+  background: #fbf9f3;
+}
+.kt-ov-stat span {
+  display: block;
+  font: 500 0.7rem/1 ${mono};
+  letter-spacing: 0.06em;
+  color: #5b6b61;
+}
+.kt-ov-stat b {
+  display: block;
+  margin: 10px 0 6px;
+  font: 400 1.85rem/1.05 ${serif};
+  font-variant-numeric: tabular-nums;
+  color: #10241c;
+}
+.kt-ov-stat small {
+  display: block;
+  font-size: 0.75rem;
+  color: #5b6b61;
+}
+.kt-ov-grid {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  gap: 16px;
+}
+.kt-ov-card {
+  margin: 0;
+  padding: 20px;
+  border: 1px solid #e0d9c8;
+  border-radius: 16px;
+  background: #fbf9f3;
+}
+.kt-ov-card > span {
+  display: block;
+  margin: 0 0 10px;
+  font: 500 0.75rem/1 ${mono};
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #5b6b61;
+}
+.kt-ov-hero-num {
+  display: block;
+  font: 400 2.35rem/1.05 ${serif};
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+}
+.kt-ov-hero-num small {
+  font-size: 0.48em;
+  color: #7a877e;
+}
+.kt-ov-maincard em {
+  display: block;
+  margin: 8px 0 20px;
+  font: 500 0.8125rem/1.3 ${mono};
+  font-style: normal;
+  color: #2f7a4b;
+}
+.kt-ov-bars {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+  height: 150px;
+  padding: 0 0 22px;
+  border-bottom: 1px solid #e0d9c8;
+}
+.kt-ov-bars div {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 6px;
+}
+.kt-ov-bars i {
+  display: block;
+  width: 16px;
+  border-radius: 4px 4px 0 0;
+  background: #10241c;
+}
+.kt-ov-bars i[data-brass] {
+  background: #c9a35c;
+}
+.kt-ov-bars span {
+  position: absolute;
+  bottom: -20px;
+  font: 400 0.6875rem/1 ${mono};
+  color: #5b6b61;
+  white-space: nowrap;
+}
+.kt-ov-card ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.kt-ov-card li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid #ebe5d6;
+}
+.kt-ov-card li:first-child {
+  border-top: 0;
+}
+.kt-ov-card li div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.kt-ov-card li div:last-child {
+  text-align: right;
+  flex: none;
+}
+.kt-ov-card li b {
+  font: 600 0.875rem/1.2 ${sans};
+  font-variant-numeric: tabular-nums;
+}
+.kt-ov-card li small {
+  font: 400 0.75rem/1.2 ${sans};
+  color: #5b6b61;
+}
+.kt-ov-empty {
+  padding: 18px 0 6px;
+}
+.kt-ov-empty b {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 0.95rem;
+}
+.kt-ov-empty p {
+  margin: 0;
+  color: #5b6b61;
+  line-height: 1.5;
+}
+@media (max-width: 1080px) {
+  .kt-ov-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 860px) {
+  .kt-ov-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .kt-ov h1 {
+    font-size: 1.75rem;
+  }
+  .kt-ov-grid {
+    grid-template-columns: 1fr;
+  }
+  .kt-ov-hero-num {
+    font-size: 1.9rem;
+  }
+}
+`

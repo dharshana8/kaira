@@ -24,6 +24,11 @@ import { errorHandler, notFoundHandler } from './middleware/error.middleware.js'
  * @param {string} [options.jwtSecret] - Secret key for signing/verifying JWTs.
  * @param {string} [options.jwtExpiresIn='1d'] - JWT expiration duration.
  * @param {number} [options.loginRateLimitMax] - Optional override for login rate limit max requests.
+ * @param {string} [options.googleClientId] - Google OAuth 2.0 Client ID.
+ * @param {string} [options.googleClientSecret] - Google OAuth 2.0 Client Secret.
+ * @param {string} [options.googleRedirectUri] - Google OAuth 2.0 Redirect URI.
+ * @param {string[]} [options.googleAllowedDomains] - Optional allowed Google email domains.
+ * @param {Function} [options.verifyGoogleFn] - Optional Google verifier override for tests.
  * @returns {import('express').Express}
  */
 export function createApp({
@@ -31,12 +36,23 @@ export function createApp({
   jwtSecret,
   jwtExpiresIn = '1d',
   loginRateLimitMax,
+  googleClientId,
+  googleClientSecret,
+  googleRedirectUri,
+  googleAllowedDomains,
+  verifyGoogleFn,
 } = {}) {
   const app = express();
 
   app.disable('x-powered-by');
   app.set('jwtSecret', jwtSecret || process.env.JWT_SECRET);
   app.set('jwtExpiresIn', jwtExpiresIn || process.env.JWT_EXPIRES_IN || '1d');
+  app.set('googleClientId', googleClientId ?? process.env.GOOGLE_CLIENT_ID ?? '');
+  app.set('googleClientSecret', googleClientSecret ?? process.env.GOOGLE_CLIENT_SECRET ?? '');
+  app.set('googleRedirectUri', googleRedirectUri ?? process.env.GOOGLE_REDIRECT_URI ?? '');
+  if (googleAllowedDomains) {
+    app.set('googleAllowedDomains', googleAllowedDomains);
+  }
 
   app.use(
     cors({
@@ -46,7 +62,7 @@ export function createApp({
   app.use(express.json({ limit: '1mb' }));
 
   app.use('/api', healthRoutes);
-  app.use('/api/auth', createAuthRouter({ loginRateLimitMax }));
+  app.use('/api/auth', createAuthRouter({ loginRateLimitMax, verifyGoogleFn }));
   app.use('/api/clusters', clusterRoutes);
   app.use('/api/artisans', artisanRoutes);
   app.use('/api/customers', customerRoutes);

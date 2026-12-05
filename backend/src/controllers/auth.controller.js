@@ -1,4 +1,4 @@
-import { loginUser, registerUser } from '../services/auth.service.js';
+import { loginUser, loginWithGoogle, registerUser } from '../services/auth.service.js';
 
 /**
  * POST /api/auth/register
@@ -53,4 +53,67 @@ export function getMe(req, res) {
       user: req.user.toJSON(),
     },
   });
+}
+
+/**
+ * GET /api/auth/google/config
+ */
+export function getGoogleConfig(req, res) {
+  const clientId =
+    req.app.get('googleClientId') || process.env.GOOGLE_CLIENT_ID?.trim() || '';
+  const clientSecret =
+    req.app.get('googleClientSecret') || process.env.GOOGLE_CLIENT_SECRET?.trim() || '';
+  const redirectUri =
+    req.app.get('googleRedirectUri') || process.env.GOOGLE_REDIRECT_URI?.trim() || '';
+
+  res.status(200).json({
+    success: true,
+    data: {
+      enabled: Boolean(clientId),
+      codeFlowEnabled: Boolean(clientId && clientSecret),
+      clientId: clientId || null,
+      redirectUri: redirectUri || null,
+    },
+  });
+}
+
+/**
+ * Creates POST /api/auth/google handler with optional Google verifier injection for tests.
+ *
+ * @param {Function} [verifyGoogleFn]
+ */
+export function createGoogleLoginHandler(verifyGoogleFn) {
+  return async function googleLogin(req, res) {
+    const { code, redirectUri, idToken } = req.body ?? {};
+    const googleClientId =
+      req.app.get('googleClientId') || process.env.GOOGLE_CLIENT_ID?.trim() || '';
+    const googleClientSecret =
+      req.app.get('googleClientSecret') || process.env.GOOGLE_CLIENT_SECRET?.trim() || '';
+    const configuredRedirectUri =
+      req.app.get('googleRedirectUri') || process.env.GOOGLE_REDIRECT_URI?.trim() || '';
+    const googleAllowedDomains =
+      req.app.get('googleAllowedDomains') ||
+      (process.env.GOOGLE_ALLOWED_DOMAINS || '')
+        .split(',')
+        .map((d) => d.trim().toLowerCase())
+        .filter(Boolean);
+
+    const result = await loginWithGoogle({
+      code,
+      redirectUri: redirectUri || configuredRedirectUri,
+      idToken,
+      googleClientId,
+      googleClientSecret,
+      googleAllowedDomains,
+      jwtSecret: req.app.get('jwtSecret') || process.env.JWT_SECRET,
+      jwtExpiresIn: req.app.get('jwtExpiresIn') || process.env.JWT_EXPIRES_IN || '1d',
+      ...(verifyGoogleFn ? { verifyGoogleFn } : {}),
+    });
+
+    res.status(200).json({
+      success: true,
+      message: 'Google login successful.',
+      data: result,
+    });
+  };
 }
