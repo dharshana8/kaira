@@ -51,6 +51,38 @@ async function resolveActiveArtisan(requester) {
   return artisan;
 }
 
+async function resolveArtisanForAttendance(payload, requester) {
+  const rawCode =
+    typeof payload?.artisanCode === 'string' ? payload.artisanCode.trim().toUpperCase() : '';
+  if (rawCode) {
+    const artisan = await Artisan.findOne({ artisanCode: rawCode });
+    if (!artisan) {
+      throw new AppError(`Artisan profile not found for code "${rawCode}".`, 404);
+    }
+    if (artisan.employmentStatus !== 'ACTIVE') {
+      throw new AppError(
+        `Attendance action denied: artisan employmentStatus is "${artisan.employmentStatus}".`,
+        403
+      );
+    }
+    if (requester.role === 'CLUSTER_MANAGER') {
+      const cluster = await Cluster.findById(artisan.cluster);
+      if (!cluster) {
+        throw new AppError('Cluster not found.', 404);
+      }
+      assertClusterAccess(cluster, requester);
+    }
+    return { artisan, manualCodeUsed: true };
+  }
+
+  if (requester.role !== 'ARTISAN') {
+    throw new AppError('Please enter an Artisan Code to check in or check out.', 400);
+  }
+
+  const artisan = await resolveActiveArtisan(requester);
+  return { artisan, manualCodeUsed: false };
+}
+
 async function getEffectiveClusterPolicy(clusterId) {
   const policy = await ShiftPolicy.findOne({ cluster: clusterId });
   return policy || DEFAULT_SHIFT_POLICY;
@@ -159,7 +191,7 @@ export async function checkInArtisan(payload = {}, requester) {
     'netWorkedMinutes',
   ]);
 
-  const artisan = await resolveActiveArtisan(requester);
+  const { artisan, manualCodeUsed } = await resolveArtisanForAttendance(payload, requester);
   const now = new Date();
 
   const openSession = await ArtisanAttendance.findOne({
@@ -203,13 +235,14 @@ export async function checkInArtisan(payload = {}, requester) {
 
   const created = await createGuardedAttendance({
     artisan: artisan._id,
-    user: requester._id,
+    user: artisan.user || requester._id,
     cluster: artisan.cluster,
     attendanceDate,
     shiftPolicySnapshot: snapshot,
     checkInTime: now,
     status: 'CHECKED_IN',
-    approvalStatus: 'PENDING',
+    approvalStatus: manualCodeUsed ? 'APPROVED' : 'PENDING',
+    ...(manualCodeUsed ? { approvedBy: requester._id, approvedAt: now } : {}),
     isLate,
     lateByMinutes,
     source,
@@ -235,7 +268,7 @@ export async function checkOutArtisan(payload = {}, requester) {
     'netWorkedMinutes',
   ]);
 
-  const artisan = await resolveActiveArtisan(requester);
+  const { artisan, manualCodeUsed } = await resolveArtisanForAttendance(payload, requester);
   const now = new Date();
 
   const openSession = await ArtisanAttendance.findOne({

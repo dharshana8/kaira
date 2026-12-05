@@ -673,4 +673,31 @@ describe('Milestone 8 Phase 1 – Models, Shift Policy, Check-In/Out & Break Tra
     });
     assert.equal(suspendedIn.status, 403);
   });
+
+  it('allows immediate APPROVED check-in and check-out when worker enters manual artisanCode', async () => {
+    mock.timers.enable({
+      apis: ['Date'],
+      now: new Date('2026-12-06T09:05:00+05:30'),
+    });
+
+    const inRes = await apiRequest('/api/attendance/check-in', {
+      method: 'POST',
+      token: artisan1Token,
+      body: { source: 'WEB', artisanCode: artisan1.artisanCode },
+    });
+    assert.equal(inRes.status, 201);
+    assert.equal(inRes.data.data.attendance.approvalStatus, 'APPROVED');
+    assert.equal(inRes.data.data.attendance.status, 'CHECKED_IN');
+    assert.ok(inRes.data.data.attendance.checkInTime);
+
+    mock.timers.setTime(new Date('2026-12-06T17:15:00+05:30').getTime());
+    const outRes = await apiRequest('/api/attendance/check-out', {
+      method: 'POST',
+      token: artisan1Token,
+      body: { artisanCode: artisan1.artisanCode },
+    });
+    assert.equal(outRes.status, 200);
+    assert.equal(outRes.data.data.attendance.status, 'PRESENT');
+    assert.equal(outRes.data.data.attendance.approvalStatus, 'APPROVED');
+  });
 });

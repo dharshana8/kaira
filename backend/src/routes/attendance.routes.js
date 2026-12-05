@@ -47,8 +47,16 @@ router.get(
 );
 
 // Artisan Check-In, Check-Out & Breaks
-router.post('/check-in', authorizeRoles('ARTISAN'), checkInHandler);
-router.post('/check-out', authorizeRoles('ARTISAN'), checkOutHandler);
+router.post(
+  '/check-in',
+  authorizeRoles('ARTISAN', 'SUPER_ADMIN', 'CLUSTER_MANAGER'),
+  checkInHandler
+);
+router.post(
+  '/check-out',
+  authorizeRoles('ARTISAN', 'SUPER_ADMIN', 'CLUSTER_MANAGER'),
+  checkOutHandler
+);
 router.post('/breaks/start', authorizeRoles('ARTISAN'), startBreakHandler);
 router.post('/breaks/end', authorizeRoles('ARTISAN'), endBreakHandler);
 

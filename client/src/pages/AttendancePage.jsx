@@ -45,6 +45,7 @@ export default function AttendancePage() {
   const [page, setPage] = useState(1)
   const [pagination, setPagination] = useState(null)
   const [breakType, setBreakType] = useState('LUNCH')
+  const [manualCode, setManualCode] = useState('')
   const [artisanProfile, setArtisanProfile] = useState(undefined)
   const [onboardingClusters, setOnboardingClusters] = useState([])
   const [onboardingForm, setOnboardingForm] = useState({
@@ -68,7 +69,23 @@ export default function AttendancePage() {
   const [rejectTarget, setRejectTarget] = useState(null)
   const [rejectComments, setRejectComments] = useState('')
 
+  useEffect(() => {
+    if (isArtisan && (tab === 'records' || tab === 'corrections' || tab === 'policy')) {
+      setTab('my-attendance')
+    }
+  }, [isArtisan, tab])
+
   const loadData = useCallback(async () => {
+    if (!user) return
+    if (tab === 'my-attendance' && isArtisan && artisanProfile === undefined) {
+      return
+    }
+    if (tab === 'my-attendance' && isArtisan && artisanProfile === null) {
+      setRecords([])
+      setPagination(null)
+      setLoading(false)
+      return
+    }
     setLoading(true)
     setError('')
     try {
@@ -111,7 +128,7 @@ export default function AttendancePage() {
     } finally {
       setLoading(false)
     }
-  }, [tab, page, selectedClusterId])
+  }, [tab, page, selectedClusterId, user, isArtisan, artisanProfile])
 
   useEffect(() => {
     loadData()
@@ -126,6 +143,9 @@ export default function AttendancePage() {
         const cls = data?.data?.clusters || []
         setArtisanProfile(prof)
         setOnboardingClusters(cls)
+        if (prof?.artisanCode) {
+          setManualCode((prev) => prev || prof.artisanCode)
+        }
         if (!prof && cls.length > 0) {
           setOnboardingForm((f) => ({ ...f, cluster: f.cluster || cls[0]._id }))
         }
@@ -351,6 +371,49 @@ export default function AttendancePage() {
         </div>
       )}
 
+      {(isArtisan || canManage) && (
+        <div className="kt-card" style={{ marginBottom: 18 }}>
+          <p className="kt-card-title">Worker Code Check-In (Instant — No Approval Needed)</p>
+          <p className="kt-cell-sub" style={{ margin: '0 0 12px' }}>
+            Enter the manually provided Artisan Code to record check-in or check-out time immediately without pending approval.
+          </p>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <input
+              className="kt-input kt-mono"
+              style={{ maxWidth: 240, textTransform: 'uppercase' }}
+              placeholder="Enter Artisan Code (e.g. ART-001)"
+              value={manualCode}
+              onChange={(e) => setManualCode(e.target.value.toUpperCase())}
+            />
+            <button
+              type="button"
+              className="kt-btn kt-btn-primary"
+              disabled={!manualCode.trim()}
+              onClick={() =>
+                handleShiftAction('check-in', {
+                  source: 'WEB',
+                  artisanCode: manualCode.trim().toUpperCase(),
+                })
+              }
+            >
+              Check In with Code
+            </button>
+            <button
+              type="button"
+              className="kt-btn kt-btn-secondary"
+              disabled={!manualCode.trim()}
+              onClick={() =>
+                handleShiftAction('check-out', {
+                  artisanCode: manualCode.trim().toUpperCase(),
+                })
+              }
+            >
+              Check Out with Code
+            </button>
+          </div>
+        </div>
+      )}
+
       {isArtisan && artisanProfile && artisanProfile.employmentStatus !== 'ACTIVE' && (
         <AlertBanner
           tone="info"
@@ -379,7 +442,12 @@ export default function AttendancePage() {
                 <button
                   type="button"
                   className="kt-btn kt-btn-primary"
-                  onClick={() => handleShiftAction('check-in', { source: 'WEB' })}
+                  onClick={() =>
+                    handleShiftAction('check-in', {
+                      source: 'WEB',
+                      artisanCode: (manualCode || artisanProfile.artisanCode || '').trim().toUpperCase(),
+                    })
+                  }
                 >
                   Check In
                 </button>
@@ -601,6 +669,49 @@ export default function AttendancePage() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {(isArtisan || canManage) && (
+        <div className="kt-card" style={{ marginBottom: 18 }}>
+          <p className="kt-card-title">Worker Code Check-In (Instant — No Approval Needed)</p>
+          <p className="kt-cell-sub" style={{ margin: '0 0 12px' }}>
+            Enter the manually provided Artisan Code to record check-in or check-out time immediately without pending approval.
+          </p>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <input
+              className="kt-input kt-mono"
+              style={{ maxWidth: 240, textTransform: 'uppercase' }}
+              placeholder="Enter Artisan Code (e.g. ART-001)"
+              value={manualCode}
+              onChange={(e) => setManualCode(e.target.value.toUpperCase())}
+            />
+            <button
+              type="button"
+              className="kt-btn kt-btn-primary"
+              disabled={!manualCode.trim()}
+              onClick={() =>
+                handleShiftAction('check-in', {
+                  source: 'WEB',
+                  artisanCode: manualCode.trim().toUpperCase(),
+                })
+              }
+            >
+              Check In with Code
+            </button>
+            <button
+              type="button"
+              className="kt-btn kt-btn-secondary"
+              disabled={!manualCode.trim()}
+              onClick={() =>
+                handleShiftAction('check-out', {
+                  artisanCode: manualCode.trim().toUpperCase(),
+                })
+              }
+            >
+              Check Out with Code
+            </button>
+          </div>
         </div>
       )}
 
