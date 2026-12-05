@@ -27,6 +27,7 @@ function createOAuthState() {
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [greetingPopup, setGreetingPopup] = useState(null)
   const [googleConfig, setGoogleConfig] = useState({
     loaded: false,
     enabled: false,
@@ -180,12 +181,23 @@ export function AuthProvider({ children }) {
     setUser(null)
   }, [])
 
+  const showGreeting = useCallback((payload) => {
+    setGreetingPopup(payload)
+  }, [])
+
+  const clearGreeting = useCallback(() => {
+    setGreetingPopup(null)
+  }, [])
+
   const value = useMemo(
     () => ({
       user,
       loading,
       isAuthenticated: Boolean(user),
       googleConfig,
+      greetingPopup,
+      showGreeting,
+      clearGreeting,
       loginWithPassword,
       registerWithPassword,
       startGoogleLogin,
@@ -197,6 +209,9 @@ export function AuthProvider({ children }) {
       user,
       loading,
       googleConfig,
+      greetingPopup,
+      showGreeting,
+      clearGreeting,
       loginWithPassword,
       registerWithPassword,
       startGoogleLogin,

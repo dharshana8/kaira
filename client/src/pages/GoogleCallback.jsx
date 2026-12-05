@@ -7,7 +7,7 @@ import { useAuth } from '../context/AuthContext.jsx'
 export default function GoogleCallback() {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
-  const { completeGoogleCallback } = useAuth()
+  const { completeGoogleCallback, showGreeting } = useAuth()
   const [error, setError] = useState('')
   const [pendingInfo, setPendingInfo] = useState(null)
   const attemptedRef = useRef(false)
@@ -34,15 +34,32 @@ export default function GoogleCallback() {
       .then((res) => {
         if (res?.pendingApproval) {
           fireConfetti({ preset: 'side-cannons' })
+          const pendingMessage =
+            res.message ||
+            'Your Google sign-up has been submitted and is waiting for Super Admin approval.'
           setPendingInfo({
             email: res.user?.email,
-            message:
-              res.message ||
-              'Your Google sign-up has been submitted and is waiting for Super Admin approval.',
+            message: pendingMessage,
+          })
+          showGreeting({
+            badge: 'Sign-up Submitted',
+            title: 'Vanakkam! Sign-up Received',
+            email: res.user?.email || '',
+            greeting: pendingMessage,
+            actionLabel: 'Got it',
           })
           return
         }
         fireConfetti({ preset: 'side-cannons' })
+        showGreeting({
+          badge: 'Google Sign-in',
+          title: `Vanakkam, ${res?.user?.name || 'Member'}!`,
+          email: res?.user?.email || '',
+          greeting:
+            res?.user?.approvalGreeting ||
+            'Vanakkam! Welcome to Kottravai Cluster.',
+          actionLabel: 'Enter Workspace',
+        })
         navigate('/overview', { replace: true })
       })
       .catch((err) => {

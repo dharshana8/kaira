@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import DashboardLayout from './components/DashboardLayout.jsx'
+import GreetingOverlay from './components/GreetingOverlay.jsx'
 import { AuthProvider, useAuth } from './context/AuthContext.jsx'
 import ArtisansPage from './pages/ArtisansPage.jsx'
 import AttendancePage from './pages/AttendancePage.jsx'
@@ -45,6 +46,7 @@ function PrivateRoute({ children }) {
 export default function App() {
   return (
     <AuthProvider>
+      <GreetingOverlay />
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<Login />} />

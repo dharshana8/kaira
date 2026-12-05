@@ -42,7 +42,7 @@ const EMPTY_CLUSTER = {
 }
 
 export default function ArtisansPage() {
-  const { user } = useAuth()
+  const { user, showGreeting } = useAuth()
   const isSuperAdmin = user?.role === 'SUPER_ADMIN'
   const canManage = isManagerOrAdmin(user?.role)
   const isArtisan = user?.role === 'ARTISAN'
@@ -311,6 +311,13 @@ export default function ArtisansPage() {
       if (isApprove) {
         fireConfetti({ preset: 'side-cannons' })
       }
+      showGreeting({
+        badge: isApprove ? 'Approved with Greeting' : 'Access Denied',
+        title: isApprove ? `${targetUser.name || targetUser.email} Approved!` : 'Access Denied',
+        email: targetUser.email,
+        greeting,
+        tone: isApprove ? 'success' : 'danger',
+      })
       setNotice(
         isApprove
           ? `Approved "${targetUser.email}" — Greeting: "${greeting}"`
@@ -344,6 +351,13 @@ export default function ArtisansPage() {
       if (action === 'APPROVE') {
         fireConfetti({ preset: 'side-cannons' })
       }
+      showGreeting({
+        badge: action === 'APPROVE' ? 'Approved with Greeting' : 'Access Denied',
+        title: action === 'APPROVE' ? 'User Approved!' : 'Access Denied',
+        email: reviewEmail.trim(),
+        greeting,
+        tone: action === 'APPROVE' ? 'success' : 'danger',
+      })
       setNotice(
         data?.message ||
           (action === 'APPROVE'

@@ -34,6 +34,7 @@ export default function Login() {
     loginWithPassword,
     registerWithPassword,
     startGoogleLogin,
+    showGreeting,
   } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
@@ -69,12 +70,25 @@ export default function Login() {
     setError('')
     setSubmitting(true)
     try {
+      let authedUser
       if (mode === 'register') {
-        await registerWithPassword({ name, email, password })
+        authedUser = await registerWithPassword({ name, email, password })
       } else {
-        await loginWithPassword({ email, password })
+        authedUser = await loginWithPassword({ email, password })
       }
       fireConfetti({ preset: 'side-cannons' })
+      showGreeting({
+        badge: mode === 'register' ? 'Sign-up Complete' : 'Welcome Back',
+        title:
+          mode === 'register'
+            ? `Welcome, ${authedUser?.name || name}!`
+            : `Vanakkam, ${authedUser?.name || 'Member'}!`,
+        email: authedUser?.email || email,
+        greeting:
+          authedUser?.approvalGreeting ||
+          'Vanakkam! Welcome to Kottravai Cluster.',
+        actionLabel: 'Enter Workspace',
+      })
       navigate(fromPath, { replace: true })
     } catch (err) {
       const msg =
