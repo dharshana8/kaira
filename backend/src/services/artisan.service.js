@@ -389,3 +389,79 @@ export async function updateArtisanStatus(artisanId, employmentStatus, requester
     .populate('user', 'name email role isActive createdAt updatedAt')
     .populate('cluster', 'clusterName clusterCode village district state');
 }
+
+/**
+ * Returns the authenticated user's linked Artisan profile (if any) and active clusters for onboarding.
+ */
+export async function getMyArtisanProfile(requester) {
+  const [artisan, clusters] = await Promise.all([
+    Artisan.findOne({ user: requester._id })
+      .populate('user', 'name email role isActive createdAt updatedAt')
+      .populate('cluster', 'clusterName clusterCode village district state'),
+    Cluster.find({ isActive: true })
+      .select('clusterName clusterCode village district state')
+      .sort({ clusterName: 1 }),
+  ]);
+
+  return { artisan, clusters };
+}
+
+/**
+ * Allows an authenticated ARTISAN without an Artisan profile (e.g. Google Sign-Up) to complete onboarding.
+ */
+export async function completeMyArtisanProfile(payload, requester) {
+  if (requester.role !== 'ARTISAN') {
+    throw new AppError('Only ARTISAN accounts can complete artisan onboarding.', 403);
+  }
+
+  const existing = await Artisan.findOne({ user: requester._id });
+  if (existing) {
+    throw new AppError('Artisan profile already exists for this account.', 409);
+  }
+
+  const { cluster, phoneNumber, address, skills, experienceYears, artisanCode } = payload || {};
+
+  if (!cluster) {
+    throw new AppError('Cluster is required.', 400);
+  }
+  validateObjectId(cluster, 'cluster ID');
+  const clusterDoc = await Cluster.findById(cluster);
+  if (!clusterDoc) {
+    throw new AppError('Selected cluster not found.', 404);
+  }
+  if (!clusterDoc.isActive) {
+    throw new AppError('Cannot join an inactive cluster.', 400);
+  }
+
+  if (!phoneNumber || typeof phoneNumber !== 'string' || !phoneNumber.trim()) {
+    throw new AppError('Phone number is required.', 400);
+  }
+  if (!address || typeof address !== 'string' || !address.trim()) {
+    throw new AppError('Address is required.', 400);
+  }
+
+  let normalizedCode = artisanCode ? String(artisanCode).trim().toUpperCase() : '';
+  if (!normalizedCode) {
+    normalizedCode = `ART-${requester._id.toString().slice(-6).toUpperCase()}`;
+  }
+
+  const dupCode = await Artisan.findOne({ artisanCode: normalizedCode });
+  if (dupCode) {
+    normalizedCode = `ART-${Date.now().toString(36).toUpperCase()}`;
+  }
+
+  const created = await Artisan.create({
+    user: requester._id,
+    artisanCode: normalizedCode,
+    cluster: clusterDoc._id,
+    phoneNumber: phoneNumber.trim(),
+    address: address.trim(),
+    skills: Array.isArray(skills) ? skills : [],
+    experienceYears: Number(experienceYears || 0),
+    employmentStatus: 'ACTIVE',
+  });
+
+  return Artisan.findById(created._id)
+    .populate('user', 'name email role isActive createdAt updatedAt')
+    .populate('cluster', 'clusterName clusterCode village district state');
+}

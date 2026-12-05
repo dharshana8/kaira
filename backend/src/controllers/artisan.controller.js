@@ -1,6 +1,8 @@
 import {
+  completeMyArtisanProfile,
   createArtisan,
   getArtisanById,
+  getMyArtisanProfile,
   listArtisans,
   updateArtisan,
   updateArtisanStatus,
@@ -58,5 +60,22 @@ export async function getArtisanProfileHandler(req, res) {
   res.status(200).json({
     success: true,
     data: { profile: artisan },
+  });
+}
+
+export async function getMyArtisanProfileHandler(req, res) {
+  const result = await getMyArtisanProfile(req.user);
+  res.status(200).json({
+    success: true,
+    data: result,
+  });
+}
+
+export async function completeMyArtisanProfileHandler(req, res) {
+  const artisan = await completeMyArtisanProfile(req.body, req.user);
+  res.status(201).json({
+    success: true,
+    message: 'Artisan profile completed successfully.',
+    data: { artisan },
   });
 }

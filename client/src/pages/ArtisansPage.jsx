@@ -78,8 +78,9 @@ export default function ArtisansPage() {
     setError('')
     try {
       if (isArtisan) {
-        const { data } = await api.get('/artisans', { params: { limit: 1 } }).catch(() => ({ data: null }))
-        setArtisans(data?.data?.artisans || [])
+        const { data } = await api.get('/artisans/me').catch(() => ({ data: null }))
+        const prof = data?.data?.artisan
+        setArtisans(prof ? [prof] : [])
       } else {
         const params = { page, limit: 12 }
         if (search.trim()) params.search = search.trim()

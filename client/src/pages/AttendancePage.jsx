@@ -45,6 +45,16 @@ export default function AttendancePage() {
   const [page, setPage] = useState(1)
   const [pagination, setPagination] = useState(null)
   const [breakType, setBreakType] = useState('LUNCH')
+  const [artisanProfile, setArtisanProfile] = useState(undefined)
+  const [onboardingClusters, setOnboardingClusters] = useState([])
+  const [onboardingForm, setOnboardingForm] = useState({
+    cluster: '',
+    phoneNumber: '',
+    address: '',
+    skills: '',
+    experienceYears: 0,
+  })
+  const [savingOnboarding, setSavingOnboarding] = useState(false)
 
   // Correction submission modal (Artisan)
   const [corrModalTarget, setCorrModalTarget] = useState(null)
@@ -108,6 +118,22 @@ export default function AttendancePage() {
   }, [loadData])
 
   useEffect(() => {
+    if (!isArtisan) return
+    api
+      .get('/artisans/me')
+      .then(({ data }) => {
+        const prof = data?.data?.artisan || null
+        const cls = data?.data?.clusters || []
+        setArtisanProfile(prof)
+        setOnboardingClusters(cls)
+        if (!prof && cls.length > 0) {
+          setOnboardingForm((f) => ({ ...f, cluster: f.cluster || cls[0]._id }))
+        }
+      })
+      .catch(() => setArtisanProfile(null))
+  }, [isArtisan])
+
+  useEffect(() => {
     if (!canManage) return
     api
       .get('/clusters', { params: { limit: 50, isActive: true } })
@@ -118,6 +144,31 @@ export default function AttendancePage() {
       })
       .catch(() => {})
   }, [canManage])
+
+  const handleCompleteOnboarding = async (e) => {
+    e.preventDefault()
+    setSavingOnboarding(true)
+    setError('')
+    try {
+      const skills = onboardingForm.skills
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+      const { data } = await api.post('/artisans/me', {
+        cluster: onboardingForm.cluster,
+        phoneNumber: onboardingForm.phoneNumber.trim(),
+        address: onboardingForm.address.trim(),
+        skills,
+        experienceYears: Number(onboardingForm.experienceYears || 0),
+      })
+      setArtisanProfile(data?.data?.artisan || null)
+      setNotice('Artisan profile completed! You can now check in to your shift.')
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to complete artisan profile.'))
+    } finally {
+      setSavingOnboarding(false)
+    }
+  }
 
   const openSession = isArtisan
     ? records.find((r) => r.status === 'CHECKED_IN' || r.status === 'ON_BREAK')
@@ -228,7 +279,79 @@ export default function AttendancePage() {
       <AlertBanner tone="error" message={error} onClose={() => setError('')} />
       <AlertBanner tone="success" message={notice} onClose={() => setNotice('')} />
 
-      {isArtisan && (
+      {isArtisan && artisanProfile === null && (
+        <div className="kt-card" style={{ marginBottom: 18 }}>
+          <p className="kt-card-title">Complete Your Artisan Profile to Enable Check-In</p>
+          <p className="kt-subtitle" style={{ marginBottom: 14 }}>
+            Your Google account is signed in. Select your manufacturing cluster and contact details once to link your Artisan profile.
+          </p>
+          <form className="kt-form-grid" onSubmit={handleCompleteOnboarding}>
+            <div className="kt-field">
+              <label>Cluster *</label>
+              <select
+                className="kt-select"
+                required
+                value={onboardingForm.cluster}
+                onChange={(e) => setOnboardingForm({ ...onboardingForm, cluster: e.target.value })}
+              >
+                <option value="">Select cluster…</option>
+                {onboardingClusters.map((c) => (
+                  <option key={c._id} value={c._id}>
+                    {c.clusterName} ({c.clusterCode})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="kt-field">
+              <label>Phone Number *</label>
+              <input
+                className="kt-input"
+                required
+                placeholder="+91 9876543210"
+                value={onboardingForm.phoneNumber}
+                onChange={(e) => setOnboardingForm({ ...onboardingForm, phoneNumber: e.target.value })}
+              />
+            </div>
+            <div className="kt-field">
+              <label>Skills (comma-separated)</label>
+              <input
+                className="kt-input"
+                placeholder="Weaving, Dyeing, Pottery"
+                value={onboardingForm.skills}
+                onChange={(e) => setOnboardingForm({ ...onboardingForm, skills: e.target.value })}
+              />
+            </div>
+            <div className="kt-field">
+              <label>Experience (Years)</label>
+              <input
+                type="number"
+                min={0}
+                max={80}
+                className="kt-input"
+                value={onboardingForm.experienceYears}
+                onChange={(e) => setOnboardingForm({ ...onboardingForm, experienceYears: e.target.value })}
+              />
+            </div>
+            <div className="kt-field is-full">
+              <label>Address *</label>
+              <input
+                className="kt-input"
+                required
+                placeholder="Village, District, State"
+                value={onboardingForm.address}
+                onChange={(e) => setOnboardingForm({ ...onboardingForm, address: e.target.value })}
+              />
+            </div>
+            <div className="is-full" style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button type="submit" className="kt-btn kt-btn-primary" disabled={savingOnboarding}>
+                {savingOnboarding ? 'Saving Profile…' : 'Save Profile & Unlock Check-In'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {isArtisan && artisanProfile && (
         <div className="kt-card" style={{ marginBottom: 18 }}>
           <p className="kt-card-title">Live Shift Console</p>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
@@ -402,7 +525,79 @@ export default function AttendancePage() {
                     <td>
                       <StatusBadge value={r.approvalStatus} />
                     </td>
-                    {isArtisan && (
+                    {isArtisan && artisanProfile === null && (
+        <div className="kt-card" style={{ marginBottom: 18 }}>
+          <p className="kt-card-title">Complete Your Artisan Profile to Enable Check-In</p>
+          <p className="kt-subtitle" style={{ marginBottom: 14 }}>
+            Your Google account is signed in. Select your manufacturing cluster and contact details once to link your Artisan profile.
+          </p>
+          <form className="kt-form-grid" onSubmit={handleCompleteOnboarding}>
+            <div className="kt-field">
+              <label>Cluster *</label>
+              <select
+                className="kt-select"
+                required
+                value={onboardingForm.cluster}
+                onChange={(e) => setOnboardingForm({ ...onboardingForm, cluster: e.target.value })}
+              >
+                <option value="">Select cluster…</option>
+                {onboardingClusters.map((c) => (
+                  <option key={c._id} value={c._id}>
+                    {c.clusterName} ({c.clusterCode})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="kt-field">
+              <label>Phone Number *</label>
+              <input
+                className="kt-input"
+                required
+                placeholder="+91 9876543210"
+                value={onboardingForm.phoneNumber}
+                onChange={(e) => setOnboardingForm({ ...onboardingForm, phoneNumber: e.target.value })}
+              />
+            </div>
+            <div className="kt-field">
+              <label>Skills (comma-separated)</label>
+              <input
+                className="kt-input"
+                placeholder="Weaving, Dyeing, Pottery"
+                value={onboardingForm.skills}
+                onChange={(e) => setOnboardingForm({ ...onboardingForm, skills: e.target.value })}
+              />
+            </div>
+            <div className="kt-field">
+              <label>Experience (Years)</label>
+              <input
+                type="number"
+                min={0}
+                max={80}
+                className="kt-input"
+                value={onboardingForm.experienceYears}
+                onChange={(e) => setOnboardingForm({ ...onboardingForm, experienceYears: e.target.value })}
+              />
+            </div>
+            <div className="kt-field is-full">
+              <label>Address *</label>
+              <input
+                className="kt-input"
+                required
+                placeholder="Village, District, State"
+                value={onboardingForm.address}
+                onChange={(e) => setOnboardingForm({ ...onboardingForm, address: e.target.value })}
+              />
+            </div>
+            <div className="is-full" style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button type="submit" className="kt-btn kt-btn-primary" disabled={savingOnboarding}>
+                {savingOnboarding ? 'Saving Profile…' : 'Save Profile & Unlock Check-In'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {isArtisan && artisanProfile && (
                       <td>
                         {r.approvalStatus !== 'CORRECTION_REQUESTED' && (
                           <button

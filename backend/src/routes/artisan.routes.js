@@ -1,8 +1,10 @@
 import { Router } from 'express';
 import {
+  completeMyArtisanProfileHandler,
   createArtisanHandler,
   getArtisanByIdHandler,
   getArtisanProfileHandler,
+  getMyArtisanProfileHandler,
   listArtisansHandler,
   updateArtisanHandler,
   updateArtisanStatusHandler,
@@ -15,6 +17,12 @@ router.use(authenticate);
 
 router.post('/', authorizeRoles('SUPER_ADMIN', 'CLUSTER_MANAGER'), createArtisanHandler);
 router.get('/', authorizeRoles('SUPER_ADMIN', 'CLUSTER_MANAGER'), listArtisansHandler);
+router.get(
+  '/me',
+  authorizeRoles('SUPER_ADMIN', 'CLUSTER_MANAGER', 'ARTISAN', 'QUALITY_INSPECTOR', 'FINANCE_MANAGER'),
+  getMyArtisanProfileHandler
+);
+router.post('/me', authorizeRoles('ARTISAN'), completeMyArtisanProfileHandler);
 router.get(
   '/:id',
   authorizeRoles('SUPER_ADMIN', 'CLUSTER_MANAGER', 'ARTISAN'),
