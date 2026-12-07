@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
+import { useEffect, useMemo, useReducedMotion, useState } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import api from '../api/client.js'
 import { formatUserRole, useAuth } from '../context/AuthContext.jsx'
@@ -17,6 +18,22 @@ function makeMono(name = 'Kottravai Cluster') {
   if (words.length === 0) return 'KC'
   if (words.length === 1) return words[0].slice(0, 2).toUpperCase()
   return (words[0][0] + words[1][0]).toUpperCase()
+}
+
+function PageTransition({ children }) {
+  const reduced = useReducedMotion()
+  if (reduced) return <>{children}</>
+  return (
+    <motion.div
+      initial={{ opacity: 0, x: 8 }}
+      animate={{ opacity: 1, x: 0 }}
+      exit={{ opacity: 0, x: -8 }}
+      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+      style={{ minHeight: 0 }}
+    >
+      {children}
+    </motion.div>
+  )
 }
 
 export default function DashboardLayout() {
@@ -163,8 +180,12 @@ export default function DashboardLayout() {
           </div>
         </header>
 
-        <main className="kt-main" key={location.pathname}>
-          <Outlet context={{ activeWorkspace, activeItem }} />
+        <main className="kt-main">
+          <AnimatePresence mode="wait" initial={false}>
+            <PageTransition key={location.pathname}>
+              <Outlet context={{ activeWorkspace, activeItem }} />
+            </PageTransition>
+          </AnimatePresence>
         </main>
       </div>
     </div>
