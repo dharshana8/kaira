@@ -265,6 +265,9 @@ export async function updateProductionBatch(batchId, payload, requester) {
  * Transitions batch status and synchronizes ProductionPlan & Order lifecycle
  * while respecting the QC_PENDING gate (never auto-completing Order).
  */
+// Statuses that may only be set via the dedicated QC service, never via the production route.
+const QC_ONLY_BATCH_STATUSES = new Set(['QC_APPROVED', 'REWORK_REQUIRED']);
+
 export async function updateProductionBatchStatus(batchId, nextStatus, requester) {
   validateObjectId(batchId, 'productionBatch ID');
   const batch = await ProductionBatch.findById(batchId);
@@ -272,13 +275,15 @@ export async function updateProductionBatchStatus(batchId, nextStatus, requester
 
   await assertBatchClusterAccess(batch.cluster, requester, { write: true });
 
-  const normalized = assertValidBatchTransition(batch.status, nextStatus);
-  if (normalized === 'QC_APPROVED' || normalized === 'REWORK_REQUIRED') {
+  const normalized = String(nextStatus || '').trim().toUpperCase();
+  if (QC_ONLY_BATCH_STATUSES.has(normalized)) {
     throw new AppError(
-      `"${normalized}" transition is reserved for Milestone 10 Quality Inspection.`,
+      `Status "${normalized}" can only be set via the Quality Control service.`,
       403
     );
   }
+
+  assertValidBatchTransition(batch.status, nextStatus);
 
   const plan = await ProductionPlan.findById(batch.productionPlan);
   if (!plan) throw new AppError('Associated ProductionPlan not found.', 404);

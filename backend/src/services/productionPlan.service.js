@@ -219,6 +219,9 @@ export async function updateProductionPlan(planId, payload, requester) {
   return populatePlanQuery(ProductionPlan.findById(plan._id));
 }
 
+// Statuses that may only be set via the dedicated QC service, never via the production route.
+const QC_ONLY_PLAN_STATUSES = new Set(['QC_APPROVED']);
+
 export async function updateProductionPlanStatus(planId, nextStatus, payload, requester) {
   validateObjectId(planId, 'productionPlan ID');
   const plan = await ProductionPlan.findById(planId);
@@ -226,13 +229,15 @@ export async function updateProductionPlanStatus(planId, nextStatus, payload, re
 
   await assertPlanClusterAccess(plan.cluster, requester, { write: true });
 
-  const normalized = assertValidPlanTransition(plan.status, nextStatus);
-  if (normalized === 'QC_APPROVED') {
+  const normalized = String(nextStatus || '').trim().toUpperCase();
+  if (QC_ONLY_PLAN_STATUSES.has(normalized)) {
     throw new AppError(
-      'QC_APPROVED transition is reserved for Milestone 10 Quality Inspection.',
+      `Status "${normalized}" can only be set via the Quality Control service.`,
       403
     );
   }
+
+  assertValidPlanTransition(plan.status, nextStatus);
 
   if (normalized === 'CANCELLED') {
     const activeWorkBatches = await ProductionBatch.countDocuments({

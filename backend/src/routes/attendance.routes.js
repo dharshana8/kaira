@@ -22,9 +22,18 @@ import {
   resolveConflictHandler,
   submitCorrectionHandler,
 } from '../controllers/attendanceCorrection.controller.js';
+import {
+  getArtisanTodayHandler,
+  getDailyCodeHandler,
+  getDailyCodeHistoryHandler,
+  submitDailyCodeHandler,
+  upsertDailyCodeHandler,
+} from '../controllers/dailyAttendanceCode.controller.js';
 import { authenticate, authorizeRoles } from '../middleware/auth.middleware.js';
+import { createAttendanceCodeRateLimiter } from '../middleware/rateLimit.middleware.js';
 
 const router = Router();
+const codeSubmitRateLimiter = createAttendanceCodeRateLimiter();
 
 router.use(authenticate);
 
@@ -110,6 +119,30 @@ router.get(
     'QUALITY_INSPECTOR'
   ),
   getAttendanceCorrectionHistoryHandler
+);
+
+// Daily Dynamic Attendance Code (static routes MUST be registered before /:id)
+router.get(
+  '/daily-code',
+  authorizeRoles('SUPER_ADMIN', 'CLUSTER_MANAGER'),
+  getDailyCodeHandler
+);
+router.put(
+  '/daily-code',
+  authorizeRoles('SUPER_ADMIN', 'CLUSTER_MANAGER'),
+  upsertDailyCodeHandler
+);
+router.get(
+  '/daily-code/history',
+  authorizeRoles('SUPER_ADMIN', 'CLUSTER_MANAGER'),
+  getDailyCodeHistoryHandler
+);
+router.get('/today', authorizeRoles('ARTISAN'), getArtisanTodayHandler);
+router.post(
+  '/submit-code',
+  authorizeRoles('ARTISAN'),
+  codeSubmitRateLimiter,
+  submitDailyCodeHandler
 );
 
 // Attendance Queries

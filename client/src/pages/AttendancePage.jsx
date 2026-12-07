@@ -47,6 +47,16 @@ export default function AttendancePage() {
   const [breakType, setBreakType] = useState('LUNCH')
   const [manualCode, setManualCode] = useState('')
   const [artisanProfile, setArtisanProfile] = useState(undefined)
+
+  // Daily Dynamic Attendance Code state
+  const [dailyCodeInfo, setDailyCodeInfo] = useState(null)
+  const [dailyCodeHistory, setDailyCodeHistory] = useState([])
+  const [newDailyCode, setNewDailyCode] = useState('')
+  const [updatingDailyCode, setUpdatingDailyCode] = useState(false)
+  const [showCodeHistory, setShowCodeHistory] = useState(false)
+  const [todayInfo, setTodayInfo] = useState(null)
+  const [dailyCodeInput, setDailyCodeInput] = useState('')
+  const [submittingDailyCode, setSubmittingDailyCode] = useState(false)
   const [onboardingClusters, setOnboardingClusters] = useState([])
   const [onboardingForm, setOnboardingForm] = useState({
     cluster: '',
@@ -56,6 +66,7 @@ export default function AttendancePage() {
     experienceYears: 0,
   })
   const [savingOnboarding, setSavingOnboarding] = useState(false)
+  const [shiftAction, setShiftAction] = useState('')
 
   // Correction submission modal (Artisan)
   const [corrModalTarget, setCorrModalTarget] = useState(null)
@@ -165,6 +176,79 @@ export default function AttendancePage() {
       .catch(() => {})
   }, [canManage])
 
+  const loadDailyCode = useCallback(async () => {
+    if (!canManage || !selectedClusterId) return
+    try {
+      const [statusRes, histRes] = await Promise.all([
+        api.get('/attendance/daily-code', { params: { clusterId: selectedClusterId } }),
+        api.get('/attendance/daily-code/history', { params: { clusterId: selectedClusterId } }),
+      ])
+      setDailyCodeInfo(statusRes?.data?.data || null)
+      setDailyCodeHistory(histRes?.data?.data?.history || [])
+    } catch {
+      // Ignore silently if manager has no assigned cluster yet
+    }
+  }, [canManage, selectedClusterId])
+
+  const loadArtisanToday = useCallback(async () => {
+    if (!isArtisan || !artisanProfile) return
+    try {
+      const { data } = await api.get('/attendance/today')
+      setTodayInfo(data?.data || null)
+    } catch {
+      setTodayInfo(null)
+    }
+  }, [isArtisan, artisanProfile])
+
+  useEffect(() => {
+    loadDailyCode()
+  }, [loadDailyCode])
+
+  useEffect(() => {
+    loadArtisanToday()
+  }, [loadArtisanToday])
+
+  const handleUpdateDailyCode = async (e) => {
+    e.preventDefault()
+    if (!newDailyCode.trim()) return
+    setUpdatingDailyCode(true)
+    setError('')
+    try {
+      const { data } = await api.put('/attendance/daily-code', {
+        clusterId: selectedClusterId || undefined,
+        code: newDailyCode.trim().toUpperCase(),
+      })
+      setDailyCodeInfo(data?.data || null)
+      setNewDailyCode('')
+      setNotice(data?.message || 'Daily attendance code updated and activated.')
+      loadDailyCode()
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to update daily attendance code.'))
+    } finally {
+      setUpdatingDailyCode(false)
+    }
+  }
+
+  const handleSubmitDailyCode = async (e) => {
+    e.preventDefault()
+    if (!dailyCodeInput.trim()) return
+    setSubmittingDailyCode(true)
+    setError('')
+    try {
+      const { data } = await api.post('/attendance/submit-code', {
+        code: dailyCodeInput.trim().toUpperCase(),
+      })
+      setDailyCodeInput('')
+      setNotice(data?.message || 'Checked in successfully. Remember to check out at end of shift.')
+      loadArtisanToday()
+      loadData()
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to submit attendance code.'))
+    } finally {
+      setSubmittingDailyCode(false)
+    }
+  }
+
   const handleCompleteOnboarding = async (e) => {
     e.preventDefault()
     setSavingOnboarding(true)
@@ -195,13 +279,16 @@ export default function AttendancePage() {
     : null
 
   const handleShiftAction = async (endpoint, body = {}) => {
+    setShiftAction(endpoint)
     setError('')
     try {
       const { data } = await api.post(`/attendance/${endpoint}`, body)
       setNotice(data?.message || 'Shift updated.')
-      loadData()
+      await Promise.all([loadData(), loadArtisanToday()])
     } catch (err) {
       setError(extractErrorMessage(err, 'Shift action failed.'))
+    } finally {
+      setShiftAction('')
     }
   }
 
@@ -371,46 +458,231 @@ export default function AttendancePage() {
         </div>
       )}
 
-      {(isArtisan || canManage) && (
+      {canManage && (
         <div className="kt-card" style={{ marginBottom: 18 }}>
-          <p className="kt-card-title">Worker Code Check-In (Instant — No Approval Needed)</p>
-          <p className="kt-cell-sub" style={{ margin: '0 0 12px' }}>
-            Enter the manually provided Artisan Code to record check-in or check-out time immediately without pending approval.
-          </p>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 12,
+              flexWrap: 'wrap',
+              marginBottom: 12,
+            }}
+          >
+            <div>
+              <p className="kt-card-title" style={{ marginBottom: 2 }}>
+                Daily Attendance Code Management
+              </p>
+              <span className="kt-cell-sub">
+                {dailyCodeInfo?.cluster?.clusterName || 'Cluster'} · Date:{' '}
+                <strong className="kt-mono">{dailyCodeInfo?.workingDate || 'Today'}</strong>
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              {clusters.length > 1 && (
+                <select
+                  className="kt-select"
+                  style={{ width: 'auto', minWidth: 180 }}
+                  value={selectedClusterId}
+                  onChange={(e) => setSelectedClusterId(e.target.value)}
+                >
+                  {clusters.map((c) => (
+                    <option key={c._id} value={c._id}>
+                      {c.clusterName} ({c.clusterCode})
+                    </option>
+                  ))}
+                </select>
+              )}
+              <StatusBadge value={dailyCodeInfo?.isActive ? 'ACTIVE' : 'INACTIVE'} />
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+              gap: 12,
+              marginBottom: 14,
+              padding: '12px 14px',
+              borderRadius: 12,
+              background: 'rgba(16, 36, 28, 0.04)',
+            }}
+          >
+            <div>
+              <span className="kt-cell-sub">Current Code</span>
+              <b className="kt-mono" style={{ fontSize: '1.25rem', letterSpacing: '0.08em' }}>
+                {dailyCodeInfo?.currentCode || 'Not set'}
+              </b>
+            </div>
+            <div>
+              <span className="kt-cell-sub">Artisans Marked Today</span>
+              <b style={{ fontSize: '1.15rem' }}>{dailyCodeInfo?.markedCount ?? 0}</b>
+            </div>
+            <div>
+              <span className="kt-cell-sub">Last Updated</span>
+              <b>
+                {dailyCodeInfo?.lastUpdatedAt
+                  ? formatDateTime(dailyCodeInfo.lastUpdatedAt)
+                  : 'Never'}
+              </b>
+            </div>
+          </div>
+
+          <form
+            onSubmit={handleUpdateDailyCode}
+            style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}
+          >
             <input
               className="kt-input kt-mono"
               style={{ maxWidth: 240, textTransform: 'uppercase' }}
-              placeholder="Enter Artisan Code (e.g. ART-001)"
-              value={manualCode}
-              onChange={(e) => setManualCode(e.target.value.toUpperCase())}
+              placeholder="Enter new code (e.g. KT1234)"
+              minLength={4}
+              maxLength={20}
+              required
+              value={newDailyCode}
+              onChange={(e) => setNewDailyCode(e.target.value.toUpperCase())}
             />
             <button
-              type="button"
-              className="kt-btn kt-btn-primary"
-              disabled={!manualCode.trim()}
-              onClick={() =>
-                handleShiftAction('check-in', {
-                  source: 'WEB',
-                  artisanCode: manualCode.trim().toUpperCase(),
-                })
-              }
+              type="submit"
+              className="kt-btn kt-btn-brass"
+              disabled={updatingDailyCode || !newDailyCode.trim()}
             >
-              Check In with Code
+              {updatingDailyCode ? 'Updating…' : 'Update Attendance Code'}
             </button>
             <button
               type="button"
               className="kt-btn kt-btn-secondary"
-              disabled={!manualCode.trim()}
-              onClick={() =>
-                handleShiftAction('check-out', {
-                  artisanCode: manualCode.trim().toUpperCase(),
-                })
-              }
+              onClick={() => setShowCodeHistory((v) => !v)}
             >
-              Check Out with Code
+              {showCodeHistory ? 'Hide History' : `Code History (${dailyCodeHistory.length})`}
             </button>
+          </form>
+
+          {showCodeHistory && (
+            <div className="kt-table-wrap" style={{ marginTop: 14 }}>
+              {dailyCodeHistory.length === 0 ? (
+                <p className="kt-cell-sub" style={{ margin: 8 }}>
+                  No code updates recorded yet for today.
+                </p>
+              ) : (
+                <table className="kt-table">
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th>Action</th>
+                      <th>Masked Code</th>
+                      <th>Updated By</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {dailyCodeHistory.map((h) => (
+                      <tr key={h._id}>
+                        <td>{formatDateTime(h.updatedAt)}</td>
+                        <td>
+                          <StatusBadge value={h.action} />
+                        </td>
+                        <td className="kt-mono">{h.maskedCode}</td>
+                        <td>{h.updatedBy?.name || h.updatedBy?.email || 'Manager'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {isArtisan && artisanProfile && artisanProfile.employmentStatus === 'ACTIVE' && (
+        <div className="kt-card" style={{ marginBottom: 18 }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 12,
+              flexWrap: 'wrap',
+              marginBottom: 12,
+            }}
+          >
+            <div>
+              <p className="kt-card-title" style={{ marginBottom: 2 }}>
+                Daily Attendance Submission
+              </p>
+              <span className="kt-cell-sub">
+                Today&apos;s Date:{' '}
+                <strong className="kt-mono">{todayInfo?.workingDate || 'Today'}</strong> ·{' '}
+                {todayInfo?.cluster?.clusterName || artisanProfile.cluster?.clusterName || 'Cluster'}
+              </span>
+            </div>
+            <StatusBadge
+              value={todayInfo?.attendance?.status || 'NOT_MARKED'}
+            />
           </div>
+
+          {todayInfo?.attendance ? (
+            <div
+              style={{
+                padding: '12px 14px',
+                borderRadius: 10,
+                border: '1px solid #b8d8c2',
+                background: '#eef8f1',
+                color: '#1b5e34',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div>
+                <strong>Checked in for today!</strong>
+                <div className="kt-cell-sub" style={{ color: '#276740', marginTop: 4 }}>
+                  Check-in at {formatDateTime(todayInfo.attendance.checkInTime || todayInfo.attendance.createdAt)}
+                  {todayInfo.attendance.checkOutTime && (
+                    <> · Check-out at {formatDateTime(todayInfo.attendance.checkOutTime)}</>
+                  )}
+                </div>
+              </div>
+              {(todayInfo.attendance.status === 'CHECKED_IN' || todayInfo.attendance.status === 'ON_BREAK') && (
+                <button
+                  type="button"
+                  className="kt-btn kt-btn-secondary"
+                  disabled={Boolean(shiftAction)}
+                  onClick={() => handleShiftAction('check-out', {})}
+                >
+                  Check Out
+                </button>
+              )}
+            </div>
+          ) : (
+            <form
+              onSubmit={handleSubmitDailyCode}
+              style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}
+            >
+              <input
+                className="kt-input kt-mono"
+                style={{ maxWidth: 260, textTransform: 'uppercase' }}
+                placeholder="Enter today's attendance code"
+                required
+                value={dailyCodeInput}
+                onChange={(e) => setDailyCodeInput(e.target.value.toUpperCase())}
+              />
+              <button
+                type="submit"
+                className="kt-btn kt-btn-primary"
+                disabled={submittingDailyCode || !dailyCodeInput.trim()}
+              >
+                {submittingDailyCode ? 'Submitting…' : 'Submit Attendance'}
+              </button>
+              {todayInfo && !todayInfo.hasActiveCode && (
+                <span className="kt-cell-sub">
+                  Today&apos;s code has not been generated by your manager yet.
+                </span>
+              )}
+            </form>
+          )}
         </div>
       )}
 
@@ -442,12 +714,8 @@ export default function AttendancePage() {
                 <button
                   type="button"
                   className="kt-btn kt-btn-primary"
-                  onClick={() =>
-                    handleShiftAction('check-in', {
-                      source: 'WEB',
-                      artisanCode: (manualCode || artisanProfile.artisanCode || '').trim().toUpperCase(),
-                    })
-                  }
+                  disabled={Boolean(shiftAction)}
+                  onClick={() => handleShiftAction('check-in', { source: 'WEB' })}
                 >
                   Check In
                 </button>
@@ -469,6 +737,7 @@ export default function AttendancePage() {
                   <button
                     type="button"
                     className="kt-btn kt-btn-brass"
+                    disabled={Boolean(shiftAction)}
                     onClick={() => handleShiftAction('breaks/start', { breakType })}
                   >
                     Start Break
@@ -479,6 +748,7 @@ export default function AttendancePage() {
                 <button
                   type="button"
                   className="kt-btn kt-btn-brass"
+                  disabled={Boolean(shiftAction)}
                   onClick={() => handleShiftAction('breaks/end')}
                 >
                   End Break
@@ -488,6 +758,7 @@ export default function AttendancePage() {
                 <button
                   type="button"
                   className="kt-btn kt-btn-secondary"
+                  disabled={Boolean(shiftAction)}
                   onClick={() => handleShiftAction('check-out', {})}
                 >
                   Check Out
@@ -572,7 +843,6 @@ export default function AttendancePage() {
                   <th>Check In / Out</th>
                   <th>Breaks &amp; Net</th>
                   <th>Status</th>
-                  <th>Approval</th>
                   {isArtisan && <th>Actions</th>}
                 </tr>
               </thead>
@@ -597,132 +867,7 @@ export default function AttendancePage() {
                     <td>
                       <StatusBadge value={r.status} />
                     </td>
-                    <td>
-                      <StatusBadge value={r.approvalStatus} />
-                    </td>
-                    {isArtisan && artisanProfile === null && (
-        <div className="kt-card" style={{ marginBottom: 18 }}>
-          <p className="kt-card-title">Complete Your Artisan Profile to Enable Check-In</p>
-          <p className="kt-subtitle" style={{ marginBottom: 14 }}>
-            Your Google account is signed in. Select your manufacturing cluster and contact details once to link your Artisan profile.
-          </p>
-          <form className="kt-form-grid" onSubmit={handleCompleteOnboarding}>
-            <div className="kt-field">
-              <label>Cluster *</label>
-              <select
-                className="kt-select"
-                required
-                value={onboardingForm.cluster}
-                onChange={(e) => setOnboardingForm({ ...onboardingForm, cluster: e.target.value })}
-              >
-                <option value="">Select cluster…</option>
-                {onboardingClusters.map((c) => (
-                  <option key={c._id} value={c._id}>
-                    {c.clusterName} ({c.clusterCode})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="kt-field">
-              <label>Phone Number *</label>
-              <input
-                className="kt-input"
-                required
-                placeholder="+91 9876543210"
-                value={onboardingForm.phoneNumber}
-                onChange={(e) => setOnboardingForm({ ...onboardingForm, phoneNumber: e.target.value })}
-              />
-            </div>
-            <div className="kt-field">
-              <label>Skills (comma-separated)</label>
-              <input
-                className="kt-input"
-                placeholder="Weaving, Dyeing, Pottery"
-                value={onboardingForm.skills}
-                onChange={(e) => setOnboardingForm({ ...onboardingForm, skills: e.target.value })}
-              />
-            </div>
-            <div className="kt-field">
-              <label>Experience (Years)</label>
-              <input
-                type="number"
-                min={0}
-                max={80}
-                className="kt-input"
-                value={onboardingForm.experienceYears}
-                onChange={(e) => setOnboardingForm({ ...onboardingForm, experienceYears: e.target.value })}
-              />
-            </div>
-            <div className="kt-field is-full">
-              <label>Address *</label>
-              <input
-                className="kt-input"
-                required
-                placeholder="Village, District, State"
-                value={onboardingForm.address}
-                onChange={(e) => setOnboardingForm({ ...onboardingForm, address: e.target.value })}
-              />
-            </div>
-            <div className="is-full" style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button type="submit" className="kt-btn kt-btn-primary" disabled={savingOnboarding}>
-                {savingOnboarding ? 'Saving Profile…' : 'Save Profile & Unlock Check-In'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {(isArtisan || canManage) && (
-        <div className="kt-card" style={{ marginBottom: 18 }}>
-          <p className="kt-card-title">Worker Code Check-In (Instant — No Approval Needed)</p>
-          <p className="kt-cell-sub" style={{ margin: '0 0 12px' }}>
-            Enter the manually provided Artisan Code to record check-in or check-out time immediately without pending approval.
-          </p>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-            <input
-              className="kt-input kt-mono"
-              style={{ maxWidth: 240, textTransform: 'uppercase' }}
-              placeholder="Enter Artisan Code (e.g. ART-001)"
-              value={manualCode}
-              onChange={(e) => setManualCode(e.target.value.toUpperCase())}
-            />
-            <button
-              type="button"
-              className="kt-btn kt-btn-primary"
-              disabled={!manualCode.trim()}
-              onClick={() =>
-                handleShiftAction('check-in', {
-                  source: 'WEB',
-                  artisanCode: manualCode.trim().toUpperCase(),
-                })
-              }
-            >
-              Check In with Code
-            </button>
-            <button
-              type="button"
-              className="kt-btn kt-btn-secondary"
-              disabled={!manualCode.trim()}
-              onClick={() =>
-                handleShiftAction('check-out', {
-                  artisanCode: manualCode.trim().toUpperCase(),
-                })
-              }
-            >
-              Check Out with Code
-            </button>
-          </div>
-        </div>
-      )}
-
-      {isArtisan && artisanProfile && artisanProfile.employmentStatus !== 'ACTIVE' && (
-        <AlertBanner
-          tone="info"
-          message={`Your Artisan profile (${artisanProfile.artisanCode} · ${artisanProfile.cluster?.clusterName || 'Cluster'}) is currently ${artisanProfile.employmentStatus}. A Super Admin or Cluster Manager must activate your account in Artisans & Clusters before you can check in.`}
-        />
-      )}
-
-      {isArtisan && artisanProfile && artisanProfile.employmentStatus === 'ACTIVE' && (
+                    {isArtisan && (
                       <td>
                         {r.approvalStatus !== 'CORRECTION_REQUESTED' && (
                           <button

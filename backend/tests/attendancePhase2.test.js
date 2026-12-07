@@ -944,7 +944,7 @@ describe('Milestone 8 Phase 2.1 – AttendanceCorrectionRequest Submission, List
     assert.equal(rej2.data.data.correction.status, 'REJECTED');
     assert.equal(rej2.data.data.attendance.breaks.length, 0);
     assert.equal(rej2.data.data.attendance.totalBreakMinutes, 0);
-    assert.equal(rej2.data.data.attendance.approvalStatus, 'PENDING');
+    assert.equal(rej2.data.data.attendance.approvalStatus, 'APPROVED');
   });
 
   it('covers Phase 2.1-2.3 audit gaps: active-session BREAK_ADJUSTMENT, SYNC_PENDING_CANCEL, and post-Step-2 SUBMIT recovery', async () => {

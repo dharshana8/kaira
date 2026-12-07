@@ -674,26 +674,54 @@ describe('Milestone 8 Phase 1 – Models, Shift Policy, Check-In/Out & Break Tra
     assert.equal(suspendedIn.status, 403);
   });
 
-  it('allows immediate APPROVED check-in and check-out when worker enters manual artisanCode', async () => {
+  it('artisan artisanCode in body is ignored — check-in is PENDING, checkout auto-approves to APPROVED', async () => {
     mock.timers.enable({
       apis: ['Date'],
       now: new Date('2026-12-06T09:05:00+05:30'),
     });
 
+    // Artisan sends their own artisanCode in body — must NOT self-approve (security fix)
     const inRes = await apiRequest('/api/attendance/check-in', {
       method: 'POST',
       token: artisan1Token,
       body: { source: 'WEB', artisanCode: artisan1.artisanCode },
     });
     assert.equal(inRes.status, 201);
-    assert.equal(inRes.data.data.attendance.approvalStatus, 'APPROVED');
+    assert.equal(inRes.data.data.attendance.approvalStatus, 'PENDING');
     assert.equal(inRes.data.data.attendance.status, 'CHECKED_IN');
     assert.ok(inRes.data.data.attendance.checkInTime);
 
+    // Checkout auto-approves the completed session
     mock.timers.setTime(new Date('2026-12-06T17:15:00+05:30').getTime());
     const outRes = await apiRequest('/api/attendance/check-out', {
       method: 'POST',
       token: artisan1Token,
+    });
+    assert.equal(outRes.status, 200);
+    assert.equal(outRes.data.data.attendance.status, 'PRESENT');
+    assert.equal(outRes.data.data.attendance.approvalStatus, 'APPROVED');
+  });
+
+  it('manager using artisanCode in body gets immediate APPROVED check-in', async () => {
+    mock.timers.enable({
+      apis: ['Date'],
+      now: new Date('2026-12-07T09:05:00+05:30'),
+    });
+
+    // Manager A checks in artisan1 via artisanCode — should be APPROVED immediately
+    const inRes = await apiRequest('/api/attendance/check-in', {
+      method: 'POST',
+      token: managerAToken,
+      body: { source: 'WEB', artisanCode: artisan1.artisanCode },
+    });
+    assert.equal(inRes.status, 201);
+    assert.equal(inRes.data.data.attendance.approvalStatus, 'APPROVED');
+    assert.equal(inRes.data.data.attendance.status, 'CHECKED_IN');
+
+    mock.timers.setTime(new Date('2026-12-07T17:15:00+05:30').getTime());
+    const outRes = await apiRequest('/api/attendance/check-out', {
+      method: 'POST',
+      token: managerAToken,
       body: { artisanCode: artisan1.artisanCode },
     });
     assert.equal(outRes.status, 200);

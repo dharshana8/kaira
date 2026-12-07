@@ -260,12 +260,12 @@ const attendanceCorrectionSchema = new mongoose.Schema(
   }
 );
 
-// At most one PENDING correction request per attendance record
+// At most one active (SYNCED) PENDING correction request per attendance record
 attendanceCorrectionSchema.index(
   { attendance: 1 },
   {
     unique: true,
-    partialFilterExpression: { status: 'PENDING' },
+    partialFilterExpression: { status: 'PENDING', syncState: 'SYNCED' },
   }
 );
 
@@ -276,7 +276,32 @@ attendanceCorrectionSchema.index({ artisan: 1, createdAt: -1 });
 attendanceCorrectionSchema.index({ cluster: 1, status: 1, createdAt: -1 });
 attendanceCorrectionSchema.index({ attendance: 1, createdAt: -1 });
 
-// Enforce write-once immutability for conflictResolution across query updates
+// Enforce write-once immutability for conflictResolution via .save()
+// Mongoose's immutable option does not fire for in-place subdoc field mutations
+// (e.g. doc.conflictResolution.resolutionNotes = 'x'), so we use a pre-save hook.
+// Calling unmarkModified on the path and all sub-paths causes Mongoose to omit
+// conflictResolution from the $set delta, silently dropping the mutation.
+attendanceCorrectionSchema.pre('save', function () {
+  if (this.isNew || !this.isModified('conflictResolution')) return;
+  // Allow the first write (null -> value): if the path is modified but the
+  // current value was null before the assignment, this is the initial set.
+  // Detect a pre-existing persisted subdoc: after findById, Mongoose wraps
+  // the subdoc in an EmbeddedDocument which has a $__ property.
+  // For a first write from null, the value is a plain cast object without $__.
+  // However, mutating a sub-field (cr.notes = 'x') keeps the same EmbeddedDocument
+  // reference, so $__ is present. Use that to distinguish.
+  const cr = this.get('conflictResolution');
+  // If cr has $__ it is a Mongoose EmbeddedDocument loaded from DB — block the write.
+  // If cr is a plain object (first write from null) — allow it.
+  if (cr != null && cr.$__ !== undefined) {
+    // Unmark the entire path and every known sub-path to drop from delta.
+    this.unmarkModified('conflictResolution');
+    for (const key of Object.keys(cr.toObject ? cr.toObject() : cr)) {
+      this.unmarkModified(`conflictResolution.${key}`);
+    }
+  }
+});
+
 function targetsConflictResolution(update) {
   if (!update || typeof update !== 'object') return false;
   for (const [key, val] of Object.entries(update)) {

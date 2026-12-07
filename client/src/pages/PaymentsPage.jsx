@@ -1,198 +1,396 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
 import api from '../api/client.js'
-import { ConfettiTrigger, fireConfetti } from '../components/ConfettiCannon.jsx'
+import { fireConfetti } from '../components/ConfettiCannon.jsx'
 import {
   AlertBanner,
   EmptyState,
+  Modal,
   PageHeader,
+  PaginationBar,
   StatusBadge,
   extractErrorMessage,
   formatCurrency,
   formatDate,
 } from '../components/ErpUI.jsx'
-import { Tilt } from '../components/Tilt.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
+
+const PAYMENT_TYPES = ['ATTENDANCE_WAGE', 'PIECE_RATE', 'ADVANCE', 'DEDUCTION', 'BONUS']
+const WAGE_RATE_TYPES = ['DAILY', 'HOURLY', 'PIECE_RATE']
 
 export default function PaymentsPage() {
   const { user } = useAuth()
   const { activeWorkspace } = useOutletContext() || {}
-  const canApprovePO = user?.role === 'SUPER_ADMIN' || user?.role === 'FINANCE_MANAGER'
   const isArtisan = user?.role === 'ARTISAN'
+  const canWrite =
+    user?.role === 'SUPER_ADMIN' ||
+    user?.role === 'CLUSTER_MANAGER' ||
+    user?.role === 'FINANCE_MANAGER'
+  const canManageWageRates = user?.role === 'SUPER_ADMIN' || user?.role === 'CLUSTER_MANAGER'
 
-  const [pendingPOs, setPendingPOs] = useState([])
-  const [approvedPOs, setApprovedPOs] = useState([])
-  const [attendanceCount, setAttendanceCount] = useState(0)
-  const [loading, setLoading] = useState(true)
+  const [tab, setTab] = useState('payments')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [loading, setLoading] = useState(true)
 
-  const loadFinance = useCallback(async () => {
-    setLoading(true)
-    setError('')
+  // Payments list
+  const [payments, setPayments] = useState([])
+  const [payPage, setPayPage] = useState(1)
+  const [payPagination, setPayPagination] = useState(null)
+  const [payStatusFilter, setPayStatusFilter] = useState('')
+
+  // Wage rates list
+  const [wageRates, setWageRates] = useState([])
+  const [wageRatePage, setWageRatePage] = useState(1)
+  const [wageRatePagination, setWageRatePagination] = useState(null)
+
+  // Summary
+  const [summary, setSummary] = useState(null)
+
+  // Clusters & artisans for forms
+  const [clusters, setClusters] = useState([])
+  const [artisans, setArtisans] = useState([])
+
+  // Create payment modal
+  const [showPayModal, setShowPayModal] = useState(false)
+  const [payForm, setPayForm] = useState({
+    artisan: '',
+    cluster: '',
+    periodStart: '',
+    periodEnd: '',
+    paymentType: 'ATTENDANCE_WAGE',
+    grossAmount: '',
+    deductions: '0',
+    notes: '',
+  })
+  const [savingPay, setSavingPay] = useState(false)
+
+  // Create wage rate modal
+  const [showWageModal, setShowWageModal] = useState(false)
+  const [wageForm, setWageForm] = useState({
+    cluster: '',
+    artisan: '',
+    rateType: 'DAILY',
+    rateAmount: '',
+    effectiveFrom: '',
+    effectiveTo: '',
+    notes: '',
+  })
+  const [savingWage, setSavingWage] = useState(false)
+
+  const loadSummary = useCallback(async () => {
     try {
-      if (isArtisan) {
-        const res = await api.get('/attendance/my', { params: { limit: 20 } }).catch(() => null)
-        setAttendanceCount(res?.data?.data?.pagination?.total ?? res?.data?.data?.records?.length ?? 0)
-      } else {
-        const [reqRes, appRes, attRes] = await Promise.all([
-          api.get('/purchase-orders', { params: { status: 'REQUESTED', limit: 20 } }).catch(() => null),
-          api.get('/purchase-orders', { params: { status: 'APPROVED', limit: 20 } }).catch(() => null),
-          api.get('/attendance', { params: { limit: 1 } }).catch(() => null),
-        ])
-        setPendingPOs(reqRes?.data?.data?.purchaseOrders || [])
-        setApprovedPOs(appRes?.data?.data?.purchaseOrders || [])
-        setAttendanceCount(attRes?.data?.data?.pagination?.total ?? 0)
-      }
+      const { data } = await api.get('/payments/summary')
+      setSummary(data?.data || null)
+    } catch {
+      // non-fatal
+    }
+  }, [])
+
+  const loadPayments = useCallback(async () => {
+    setLoading(true)
+    try {
+      const params = { page: payPage, limit: 15 }
+      if (payStatusFilter) params.status = payStatusFilter
+      const { data } = await api.get('/payments', { params })
+      setPayments(data?.data?.payments || [])
+      setPayPagination(data?.data?.pagination || null)
     } catch (err) {
-      setError(extractErrorMessage(err, 'Failed to load financial overview.'))
+      setError(extractErrorMessage(err, 'Failed to load payments.'))
     } finally {
       setLoading(false)
     }
-  }, [isArtisan])
+  }, [payPage, payStatusFilter])
+
+  const loadWageRates = useCallback(async () => {
+    setLoading(true)
+    try {
+      const { data } = await api.get('/payments/wage-rates', {
+        params: { page: wageRatePage, limit: 15 },
+      })
+      setWageRates(data?.data?.rates || [])
+      setWageRatePagination(data?.data?.pagination || null)
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to load wage rates.'))
+    } finally {
+      setLoading(false)
+    }
+  }, [wageRatePage])
 
   useEffect(() => {
-    loadFinance()
-  }, [loadFinance])
+    loadSummary()
+    api
+      .get('/clusters', { params: { limit: 50, isActive: true } })
+      .then(({ data }) => setClusters(data?.data?.clusters || []))
+      .catch(() => {})
+  }, [loadSummary])
 
-  const handleApprovePO = async (po, e) => {
+  useEffect(() => {
+    if (tab === 'payments') loadPayments()
+    else if (tab === 'wage-rates') loadWageRates()
+  }, [tab, loadPayments, loadWageRates])
+
+  // Load artisans when cluster is selected in form
+  useEffect(() => {
+    const clusterId = showPayModal ? payForm.cluster : showWageModal ? wageForm.cluster : ''
+    if (!clusterId) { setArtisans([]); return }
+    api
+      .get(`/clusters/${clusterId}/artisans`, { params: { limit: 100 } })
+      .then(({ data }) => setArtisans(data?.data?.artisans || []))
+      .catch(() => setArtisans([]))
+  }, [payForm.cluster, wageForm.cluster, showPayModal, showWageModal])
+
+  const handleApprove = async (id, e) => {
     setError('')
     try {
-      await api.patch(`/purchase-orders/${po._id}/approve`)
-      setNotice(`Payment authorization approved for ${po.purchaseOrderNumber} (${formatCurrency(po.grandTotal)}).`)
-      const rect = e.currentTarget.getBoundingClientRect()
-      fireConfetti({
-        originX: (rect.left + rect.width / 2) / window.innerWidth,
-        originY: (rect.top + rect.height / 2) / window.innerHeight,
-      })
-      loadFinance()
+      await api.patch(`/payments/${id}/approve`)
+      setNotice('Payment approved.')
+      if (e) {
+        const rect = e.currentTarget.getBoundingClientRect()
+        fireConfetti({
+          originX: (rect.left + rect.width / 2) / window.innerWidth,
+          originY: (rect.top + rect.height / 2) / window.innerHeight,
+        })
+      }
+      loadPayments()
+      loadSummary()
     } catch (err) {
-      setError(extractErrorMessage(err, 'Failed to approve purchase order.'))
+      setError(extractErrorMessage(err, 'Failed to approve payment.'))
     }
   }
 
-  const pendingTotal = pendingPOs.reduce((s, po) => s + (po.grandTotal || 0), 0)
-  const approvedTotal = approvedPOs.reduce((s, po) => s + (po.grandTotal || 0), 0)
+  const handleMarkPaid = async (id) => {
+    setError('')
+    try {
+      await api.patch(`/payments/${id}/paid`)
+      setNotice('Payment marked as paid.')
+      loadPayments()
+      loadSummary()
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to mark payment as paid.'))
+    }
+  }
+
+  const handleCreatePayment = async (e) => {
+    e.preventDefault()
+    setSavingPay(true)
+    setError('')
+    try {
+      const body = {
+        artisan: payForm.artisan,
+        cluster: payForm.cluster,
+        periodStart: payForm.periodStart,
+        periodEnd: payForm.periodEnd,
+        paymentType: payForm.paymentType,
+        notes: payForm.notes.trim() || undefined,
+      }
+      if (payForm.grossAmount !== '') body.grossAmount = Number(payForm.grossAmount)
+      if (payForm.deductions !== '') body.deductions = Number(payForm.deductions)
+      await api.post('/payments', body)
+      setNotice('Payment record created.')
+      setShowPayModal(false)
+      setPayForm({ artisan: '', cluster: '', periodStart: '', periodEnd: '', paymentType: 'ATTENDANCE_WAGE', grossAmount: '', deductions: '0', notes: '' })
+      loadPayments()
+      loadSummary()
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to create payment.'))
+    } finally {
+      setSavingPay(false)
+    }
+  }
+
+  const handleCreateWageRate = async (e) => {
+    e.preventDefault()
+    setSavingWage(true)
+    setError('')
+    try {
+      await api.post('/payments/wage-rates', {
+        cluster: wageForm.cluster,
+        artisan: wageForm.artisan || undefined,
+        rateType: wageForm.rateType,
+        rateAmount: Number(wageForm.rateAmount),
+        effectiveFrom: wageForm.effectiveFrom,
+        effectiveTo: wageForm.effectiveTo || undefined,
+        notes: wageForm.notes.trim() || undefined,
+      })
+      setNotice('Wage rate created.')
+      setShowWageModal(false)
+      setWageForm({ cluster: '', artisan: '', rateType: 'DAILY', rateAmount: '', effectiveFrom: '', effectiveTo: '', notes: '' })
+      loadWageRates()
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to create wage rate.'))
+    } finally {
+      setSavingWage(false)
+    }
+  }
 
   return (
     <section className="kt-page">
-      <style>{payCss}</style>
-
       <PageHeader
         kicker="Workforce & Finance / Payments"
-        title="Payments & Treasury"
-        subtitle="Cluster disbursement overview, purchase order approvals, and Milestone 9 artisan payout readiness."
+        title="Payments & Wages"
+        subtitle="Artisan wage rates, attendance-based payment calculation, approvals, and disbursement tracking."
         actions={
-          <ConfettiTrigger
-            onClick={() => setNotice('Cluster treasury snapshot reconciled.')}
-          >
-            Celebrate Milestone
-          </ConfettiTrigger>
+          canWrite && (
+            <div className="kt-actions">
+              {tab === 'wage-rates' && canManageWageRates && (
+                <button
+                  type="button"
+                  className="kt-btn kt-btn-secondary"
+                  onClick={() => setShowWageModal(true)}
+                >
+                  + Wage Rate
+                </button>
+              )}
+              {tab === 'payments' && (
+                <button
+                  type="button"
+                  className="kt-btn kt-btn-primary"
+                  onClick={() => setShowPayModal(true)}
+                >
+                  + Calculate Payment
+                </button>
+              )}
+            </div>
+          )
         }
       />
 
       <AlertBanner tone="error" message={error} onClose={() => setError('')} />
       <AlertBanner tone="success" message={notice} onClose={() => setNotice('')} />
 
-      {/* Adapted HeroFintechCard + Tilt Credit/Treasury Card */}
-      <div className="kt-pay-hero">
-        <div className="kt-pay-card-wrap">
-          <Tilt glare glareOpacity={0.38} maxTilt={15} scale={1.04} className="kt-metal-card">
-            <div className="kt-metal-top">
-              <span className="kt-metal-brand">KOTTRAVAI TREASURY</span>
-              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-                <path
-                  d="M7.5 8.5a5 5 0 0 1 0 7M11 6a9 9 0 0 1 0 12M14.5 3.5a13 13 0 0 1 0 17"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                />
-              </svg>
-            </div>
-            <div className="kt-metal-chip">
-              <i />
-              <i />
-              <i />
-            </div>
-            <div className="kt-metal-bottom">
-              <div>
-                <span className="kt-metal-num">•••• •••• •••• 4021</span>
-                <span className="kt-metal-holder">{(user?.name || 'CLUSTER LEAD').toUpperCase()}</span>
-                <span className="kt-metal-co">{activeWorkspace?.name || 'Kottravai Cluster'}</span>
-              </div>
-              <div className="kt-metal-net">
-                <b />
-                <span>INR PAYOUT</span>
-              </div>
-            </div>
-          </Tilt>
+      {/* Summary strip */}
+      {summary && (
+        <div className="kt-stat-strip" style={{ marginBottom: 20 }}>
+          <div className="kt-stat-box">
+            <span>PENDING</span>
+            <b>{summary.pending}</b>
+            <small>Awaiting approval</small>
+          </div>
+          <div className="kt-stat-box">
+            <span>APPROVED</span>
+            <b>{summary.approved}</b>
+            <small>Ready to disburse</small>
+          </div>
+          <div className="kt-stat-box">
+            <span>PAID</span>
+            <b>{summary.paid}</b>
+            <small>Disbursed</small>
+          </div>
+          <div className="kt-stat-box">
+            <span>TOTAL PAID</span>
+            <b>{formatCurrency(summary.totalPaidAmount)}</b>
+            <small>All-time disbursements</small>
+          </div>
         </div>
+      )}
 
-        <div className="kt-pay-panel">
-          <p className="kt-card-title">CLUSTER SETTLEMENT SUMMARY</p>
-          <h2 className="kt-pay-h2">Every cluster disbursement, tracked in one ledger.</h2>
-          <dl className="kt-pay-stats">
-            <div>
-              <dt>Pending PO Approvals</dt>
-              <dd>{loading ? '—' : formatCurrency(pendingTotal)}</dd>
-            </div>
-            <div>
-              <dt>Approved Procurement</dt>
-              <dd>{loading ? '—' : formatCurrency(approvedTotal)}</dd>
-            </div>
-            <div>
-              <dt>Verified Attendance Logs</dt>
-              <dd>{loading ? '—' : attendanceCount}</dd>
-            </div>
-            <div>
-              <dt>Artisan Payout Engine</dt>
-              <dd style={{ fontSize: '1.1rem' }}>Milestone 9 Next</dd>
-            </div>
-          </dl>
-        </div>
+      <div className="kt-tabs">
+        <button
+          type="button"
+          className={`kt-tab${tab === 'payments' ? ' is-active' : ''}`}
+          onClick={() => { setTab('payments'); setPayPage(1) }}
+        >
+          Payment Records
+        </button>
+        {!isArtisan && (
+          <button
+            type="button"
+            className={`kt-tab${tab === 'wage-rates' ? ' is-active' : ''}`}
+            onClick={() => { setTab('wage-rates'); setWageRatePage(1) }}
+          >
+            Wage Rates
+          </button>
+        )}
       </div>
 
-      {!isArtisan && (
-        <div style={{ marginTop: 22 }}>
-          <p className="kt-card-title">Purchase Orders Awaiting Financial Approval ({pendingPOs.length})</p>
-          {pendingPOs.length === 0 ? (
+      {tab === 'payments' && (
+        <>
+          <div style={{ display: 'flex', gap: 10, marginBottom: 14, flexWrap: 'wrap', alignItems: 'center' }}>
+            <select
+              className="kt-select"
+              style={{ width: 'auto' }}
+              value={payStatusFilter}
+              onChange={(e) => { setPayStatusFilter(e.target.value); setPayPage(1) }}
+            >
+              <option value="">All Statuses</option>
+              <option value="PENDING">Pending</option>
+              <option value="APPROVED">Approved</option>
+              <option value="PAID">Paid</option>
+              <option value="CANCELLED">Cancelled</option>
+            </select>
+          </div>
+
+          {loading ? (
+            <div className="kt-card">Loading payments…</div>
+          ) : payments.length === 0 ? (
             <EmptyState
-              title="All purchase orders are settled"
-              description="Submitted purchase orders in REQUESTED status appear here for Finance/Admin approval."
+              title="No payment records"
+              description="Calculate a payment from attendance records to get started."
             />
           ) : (
             <div className="kt-table-wrap">
               <table className="kt-table">
                 <thead>
                   <tr>
-                    <th>PO #</th>
-                    <th>Supplier</th>
-                    <th>Order Date</th>
-                    <th>Amount</th>
+                    <th>Artisan</th>
+                    <th>Cluster</th>
+                    <th>Period</th>
+                    <th>Type</th>
+                    <th>Days / Hours</th>
+                    <th>Gross</th>
+                    <th>Net</th>
                     <th>Status</th>
-                    {canApprovePO && <th>Action</th>}
+                    {canWrite && <th>Actions</th>}
                   </tr>
                 </thead>
                 <tbody>
-                  {pendingPOs.map((po) => (
-                    <tr key={po._id}>
-                      <td className="kt-mono">{po.purchaseOrderNumber}</td>
-                      <td>{po.supplier?.supplierName || '—'}</td>
-                      <td>{formatDate(po.orderDate)}</td>
-                      <td className="kt-mono">{formatCurrency(po.grandTotal)}</td>
+                  {payments.map((p) => (
+                    <tr key={p._id}>
                       <td>
-                        <StatusBadge value={po.status} />
+                        <span className="kt-cell-main">{p.artisan?.user?.name || '—'}</span>
+                        <span className="kt-cell-sub kt-mono">{p.artisan?.artisanCode || ''}</span>
                       </td>
-                      {canApprovePO && (
+                      <td>{p.cluster?.clusterName || '—'}</td>
+                      <td className="kt-mono">
+                        {formatDate(p.periodStart)} – {formatDate(p.periodEnd)}
+                      </td>
+                      <td>
+                        <StatusBadge value={p.paymentType} tone="brass" />
+                      </td>
+                      <td className="kt-mono">
+                        {p.presentDays}d · {p.halfDays}hd
+                        <span className="kt-cell-sub">{Math.round((p.totalNetMinutes || 0) / 60)}h net</span>
+                      </td>
+                      <td className="kt-mono">{formatCurrency(p.grossAmount)}</td>
+                      <td className="kt-mono" style={{ fontWeight: 600 }}>
+                        {formatCurrency(p.netAmount)}
+                      </td>
+                      <td>
+                        <StatusBadge value={p.status} />
+                      </td>
+                      {canWrite && (
                         <td>
-                          <button
-                            type="button"
-                            className="kt-btn kt-btn-brass kt-btn-sm"
-                            onClick={(e) => handleApprovePO(po, e)}
-                          >
-                            Approve Payment
-                          </button>
+                          <div className="kt-actions">
+                            {p.status === 'PENDING' && (
+                              <button
+                                type="button"
+                                className="kt-btn kt-btn-brass kt-btn-sm"
+                                onClick={(e) => handleApprove(p._id, e)}
+                              >
+                                Approve
+                              </button>
+                            )}
+                            {p.status === 'APPROVED' && (
+                              <button
+                                type="button"
+                                className="kt-btn kt-btn-primary kt-btn-sm"
+                                onClick={() => handleMarkPaid(p._id)}
+                              >
+                                Mark Paid
+                              </button>
+                            )}
+                          </div>
                         </td>
                       )}
                     </tr>
@@ -201,137 +399,287 @@ export default function PaymentsPage() {
               </table>
             </div>
           )}
-        </div>
+          <PaginationBar pagination={payPagination} onPageChange={setPayPage} />
+        </>
       )}
+
+      {tab === 'wage-rates' && !isArtisan && (
+        <>
+          {loading ? (
+            <div className="kt-card">Loading wage rates…</div>
+          ) : wageRates.length === 0 ? (
+            <EmptyState
+              title="No wage rates configured"
+              description="Create a cluster-wide or artisan-specific wage rate to enable payment calculations."
+            />
+          ) : (
+            <div className="kt-table-wrap">
+              <table className="kt-table">
+                <thead>
+                  <tr>
+                    <th>Cluster</th>
+                    <th>Artisan</th>
+                    <th>Rate Type</th>
+                    <th>Amount</th>
+                    <th>Effective From</th>
+                    <th>Effective To</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {wageRates.map((r) => (
+                    <tr key={r._id}>
+                      <td>{r.cluster?.clusterName || '—'}</td>
+                      <td>
+                        {r.artisan ? (
+                          <>
+                            <span className="kt-cell-main">{r.artisan?.user?.name || '—'}</span>
+                            <span className="kt-cell-sub kt-mono">{r.artisan?.artisanCode || ''}</span>
+                          </>
+                        ) : (
+                          <span className="kt-cell-sub">Cluster default</span>
+                        )}
+                      </td>
+                      <td>
+                        <StatusBadge value={r.rateType} tone="brass" />
+                      </td>
+                      <td className="kt-mono">
+                        {formatCurrency(r.rateAmount)}
+                        <span className="kt-cell-sub">per {r.rateType === 'DAILY' ? 'day' : r.rateType === 'HOURLY' ? 'hour' : 'unit'}</span>
+                      </td>
+                      <td>{formatDate(r.effectiveFrom)}</td>
+                      <td>{r.effectiveTo ? formatDate(r.effectiveTo) : '—'}</td>
+                      <td>
+                        <StatusBadge value={r.isActive ? 'ACTIVE' : 'INACTIVE'} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <PaginationBar pagination={wageRatePagination} onPageChange={setWageRatePage} />
+        </>
+      )}
+
+      {/* Create Payment Modal */}
+      <Modal
+        open={showPayModal}
+        title="Calculate & Create Payment"
+        subtitle="Attendance records for the period will be fetched automatically."
+        size="lg"
+        onClose={() => setShowPayModal(false)}
+        footer={
+          <>
+            <button type="button" className="kt-btn kt-btn-secondary" onClick={() => setShowPayModal(false)}>
+              Cancel
+            </button>
+            <button type="submit" form="pay-form" className="kt-btn kt-btn-primary" disabled={savingPay}>
+              {savingPay ? 'Creating…' : 'Create Payment'}
+            </button>
+          </>
+        }
+      >
+        <form id="pay-form" className="kt-form-grid" onSubmit={handleCreatePayment}>
+          <div className="kt-field">
+            <label>Cluster *</label>
+            <select
+              className="kt-select"
+              required
+              value={payForm.cluster}
+              onChange={(e) => setPayForm({ ...payForm, cluster: e.target.value, artisan: '' })}
+            >
+              <option value="">Select cluster…</option>
+              {clusters.map((c) => (
+                <option key={c._id} value={c._id}>{c.clusterName} ({c.clusterCode})</option>
+              ))}
+            </select>
+          </div>
+          <div className="kt-field">
+            <label>Artisan *</label>
+            <select
+              className="kt-select"
+              required
+              value={payForm.artisan}
+              onChange={(e) => setPayForm({ ...payForm, artisan: e.target.value })}
+              disabled={!payForm.cluster}
+            >
+              <option value="">Select artisan…</option>
+              {artisans.map((a) => (
+                <option key={a._id} value={a._id}>
+                  {a.user?.name || a.artisanCode} ({a.artisanCode})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="kt-field">
+            <label>Period Start *</label>
+            <input
+              type="date"
+              className="kt-input"
+              required
+              value={payForm.periodStart}
+              onChange={(e) => setPayForm({ ...payForm, periodStart: e.target.value })}
+            />
+          </div>
+          <div className="kt-field">
+            <label>Period End *</label>
+            <input
+              type="date"
+              className="kt-input"
+              required
+              value={payForm.periodEnd}
+              onChange={(e) => setPayForm({ ...payForm, periodEnd: e.target.value })}
+            />
+          </div>
+          <div className="kt-field">
+            <label>Payment Type</label>
+            <select
+              className="kt-select"
+              value={payForm.paymentType}
+              onChange={(e) => setPayForm({ ...payForm, paymentType: e.target.value })}
+            >
+              {PAYMENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+            </select>
+          </div>
+          <div className="kt-field">
+            <label>Override Gross Amount (₹)</label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              className="kt-input"
+              placeholder="Auto-calculated from wage rate"
+              value={payForm.grossAmount}
+              onChange={(e) => setPayForm({ ...payForm, grossAmount: e.target.value })}
+            />
+          </div>
+          <div className="kt-field">
+            <label>Deductions (₹)</label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              className="kt-input"
+              value={payForm.deductions}
+              onChange={(e) => setPayForm({ ...payForm, deductions: e.target.value })}
+            />
+          </div>
+          <div className="kt-field is-full">
+            <label>Notes</label>
+            <input
+              className="kt-input"
+              placeholder="Optional notes"
+              value={payForm.notes}
+              onChange={(e) => setPayForm({ ...payForm, notes: e.target.value })}
+            />
+          </div>
+        </form>
+      </Modal>
+
+      {/* Create Wage Rate Modal */}
+      <Modal
+        open={showWageModal}
+        title="Create Wage Rate"
+        subtitle="Set a cluster-wide or artisan-specific wage rate."
+        size="lg"
+        onClose={() => setShowWageModal(false)}
+        footer={
+          <>
+            <button type="button" className="kt-btn kt-btn-secondary" onClick={() => setShowWageModal(false)}>
+              Cancel
+            </button>
+            <button type="submit" form="wage-form" className="kt-btn kt-btn-primary" disabled={savingWage}>
+              {savingWage ? 'Saving…' : 'Create Wage Rate'}
+            </button>
+          </>
+        }
+      >
+        <form id="wage-form" className="kt-form-grid" onSubmit={handleCreateWageRate}>
+          <div className="kt-field">
+            <label>Cluster *</label>
+            <select
+              className="kt-select"
+              required
+              value={wageForm.cluster}
+              onChange={(e) => setWageForm({ ...wageForm, cluster: e.target.value, artisan: '' })}
+            >
+              <option value="">Select cluster…</option>
+              {clusters.map((c) => (
+                <option key={c._id} value={c._id}>{c.clusterName} ({c.clusterCode})</option>
+              ))}
+            </select>
+          </div>
+          <div className="kt-field">
+            <label>Artisan (leave blank for cluster default)</label>
+            <select
+              className="kt-select"
+              value={wageForm.artisan}
+              onChange={(e) => setWageForm({ ...wageForm, artisan: e.target.value })}
+              disabled={!wageForm.cluster}
+            >
+              <option value="">Cluster default</option>
+              {artisans.map((a) => (
+                <option key={a._id} value={a._id}>
+                  {a.user?.name || a.artisanCode} ({a.artisanCode})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="kt-field">
+            <label>Rate Type *</label>
+            <select
+              className="kt-select"
+              required
+              value={wageForm.rateType}
+              onChange={(e) => setWageForm({ ...wageForm, rateType: e.target.value })}
+            >
+              {WAGE_RATE_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+            </select>
+          </div>
+          <div className="kt-field">
+            <label>Rate Amount (₹) *</label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              className="kt-input"
+              required
+              placeholder="e.g. 500"
+              value={wageForm.rateAmount}
+              onChange={(e) => setWageForm({ ...wageForm, rateAmount: e.target.value })}
+            />
+          </div>
+          <div className="kt-field">
+            <label>Effective From *</label>
+            <input
+              type="date"
+              className="kt-input"
+              required
+              value={wageForm.effectiveFrom}
+              onChange={(e) => setWageForm({ ...wageForm, effectiveFrom: e.target.value })}
+            />
+          </div>
+          <div className="kt-field">
+            <label>Effective To</label>
+            <input
+              type="date"
+              className="kt-input"
+              value={wageForm.effectiveTo}
+              onChange={(e) => setWageForm({ ...wageForm, effectiveTo: e.target.value })}
+            />
+          </div>
+          <div className="kt-field is-full">
+            <label>Notes</label>
+            <input
+              className="kt-input"
+              placeholder="Optional notes"
+              value={wageForm.notes}
+              onChange={(e) => setWageForm({ ...wageForm, notes: e.target.value })}
+            />
+          </div>
+        </form>
+      </Modal>
     </section>
   )
 }
-
-const payCss = `
-.kt-pay-hero {
-  display: grid;
-  grid-template-columns: minmax(280px, 370px) 1fr;
-  gap: 24px;
-  align-items: center;
-  padding: 24px;
-  border: 1px solid #e0d9c8;
-  border-radius: 20px;
-  background: #fbf9f3;
-}
-.kt-pay-card-wrap {
-  display: grid;
-  place-items: center;
-}
-.kt-metal-card {
-  width: 100%;
-  max-width: 350px;
-  aspect-ratio: 1.586;
-  padding: 22px;
-  border-radius: 18px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  color: #ede7d6;
-  background:
-    linear-gradient(145deg, rgba(201,163,92,0.18), transparent 45%),
-    radial-gradient(120% 130% at 0% 0%, #234739 0%, #10241c 58%, #091510 100%);
-  box-shadow:
-    inset 0 0 0 1px rgba(237,231,214,0.14),
-    0 24px 48px -20px rgba(10, 22, 16, 0.55);
-}
-.kt-metal-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  color: #c9a35c;
-}
-.kt-metal-brand {
-  font: 700 0.72rem/1 ui-sans-serif, system-ui, sans-serif;
-  letter-spacing: 0.24em;
-}
-.kt-metal-chip {
-  position: relative;
-  width: 44px;
-  height: 32px;
-  border-radius: 6px;
-  background: linear-gradient(135deg, #f3e2b4 0%, #c9a35c 45%, #a8853f 100%);
-  box-shadow: inset 0 0 0 1px rgba(80,55,10,0.35);
-}
-.kt-metal-chip i {
-  position: absolute;
-  display: block;
-  background: rgba(90,62,15,0.35);
-}
-.kt-metal-chip i:nth-child(1) { left: 0; right: 0; top: 34%; height: 1px; }
-.kt-metal-chip i:nth-child(2) { left: 0; right: 0; top: 66%; height: 1px; }
-.kt-metal-chip i:nth-child(3) { top: 0; bottom: 0; left: 38%; width: 1px; }
-.kt-metal-bottom {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-end;
-  gap: 12px;
-}
-.kt-metal-num {
-  display: block;
-  font: 500 0.85rem/1.2 ui-monospace, SF Mono, Menlo, monospace;
-  letter-spacing: 0.12em;
-  color: #ede7d6;
-}
-.kt-metal-holder {
-  display: block;
-  margin-top: 6px;
-  font: 600 0.72rem/1.1 ui-sans-serif, system-ui, sans-serif;
-  letter-spacing: 0.1em;
-}
-.kt-metal-co {
-  display: block;
-  margin-top: 2px;
-  font-size: 0.68rem;
-  color: #9aab9f;
-}
-.kt-metal-net {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font: 600 0.62rem/1 ui-monospace, Menlo, monospace;
-  letter-spacing: 0.14em;
-  color: #c9a35c;
-}
-.kt-metal-net b {
-  display: block;
-  width: 12px;
-  height: 12px;
-  border-radius: 3px;
-  background: conic-gradient(from 210deg, #c9a35c, #ede7d6, #5b8c71, #c9a35c);
-}
-.kt-pay-h2 {
-  margin: 0 0 16px;
-  font: 400 1.65rem/1.15 "Iowan Old Style", Palatino, Georgia, serif;
-  color: #10241c;
-}
-.kt-pay-stats {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px 20px;
-  margin: 0;
-}
-.kt-pay-stats div {
-  padding-top: 10px;
-  border-top: 1px solid #ebe5d6;
-}
-.kt-pay-stats dt {
-  font-size: 0.78rem;
-  color: #5b6b61;
-}
-.kt-pay-stats dd {
-  margin: 4px 0 0;
-  font: 400 1.45rem/1.1 "Iowan Old Style", Palatino, Georgia, serif;
-  color: #10241c;
-  font-variant-numeric: tabular-nums;
-}
-@media (max-width: 900px) {
-  .kt-pay-hero {
-    grid-template-columns: 1fr;
-  }
-}
-`

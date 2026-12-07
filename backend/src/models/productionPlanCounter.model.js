@@ -60,3 +60,27 @@ export async function generateProductionBatchNumber({ session } = {}) {
 
   return `${counterKey}-${String(counter.seq).padStart(6, '0')}`;
 }
+
+/**
+ * Generates a unique, concurrency-safe QC inspection number:
+ * KAIRA-QCI-YYYY-000001
+ *
+ * @param {{ session?: import('mongoose').ClientSession }} [options]
+ * @returns {Promise<string>}
+ */
+export async function generateQCInspectionNumber({ session } = {}) {
+  const year = new Date().getFullYear();
+  const counterKey = `KAIRA-QCI-${year}`;
+
+  const counter = await ProductionPlanCounter.findByIdAndUpdate(
+    counterKey,
+    { $inc: { seq: 1 } },
+    {
+      returnDocument: 'after',
+      upsert: true,
+      ...(session ? { session } : {}),
+    }
+  );
+
+  return `${counterKey}-${String(counter.seq).padStart(6, '0')}`;
+}

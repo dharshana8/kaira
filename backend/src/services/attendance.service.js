@@ -54,7 +54,10 @@ async function resolveActiveArtisan(requester) {
 async function resolveArtisanForAttendance(payload, requester) {
   const rawCode =
     typeof payload?.artisanCode === 'string' ? payload.artisanCode.trim().toUpperCase() : '';
-  if (rawCode) {
+
+  // Only managers/admins may use the manual artisanCode path (which grants APPROVED status).
+  // Artisans must always go through their own authenticated profile — never self-approve via code.
+  if (rawCode && requester.role !== 'ARTISAN') {
     const artisan = await Artisan.findOne({ artisanCode: rawCode });
     if (!artisan) {
       throw new AppError(`Artisan profile not found for code "${rawCode}".`, 404);
@@ -315,6 +318,10 @@ export async function checkOutArtisan(payload = {}, requester) {
       breaks: updatedBreaks,
       checkOutTime: now,
       ...metrics,
+      // Auto-approve on checkout if still PENDING (normal check-in/out flow)
+      ...(openSession.approvalStatus === 'PENDING'
+        ? { approvalStatus: 'APPROVED', approvedBy: requester._id, approvedAt: now }
+        : {}),
       ...(payload?.remarks !== undefined
         ? { remarks: payload.remarks ? String(payload.remarks).trim() : undefined }
         : {}),

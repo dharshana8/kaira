@@ -21,3 +21,23 @@ export function createLoginRateLimiter({
     },
   });
 }
+
+/**
+ * Rate-limits repeated incorrect daily attendance code attempts.
+ */
+export function createAttendanceCodeRateLimiter({
+  windowMs = 10 * 60 * 1000,
+  max = 20,
+} = {}) {
+  return rateLimit({
+    windowMs,
+    max,
+    skipSuccessfulRequests: true,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+      success: false,
+      message: 'Too many incorrect attendance code attempts. Please try again later.',
+    },
+  });
+}

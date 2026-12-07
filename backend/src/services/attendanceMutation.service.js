@@ -106,18 +106,20 @@ export async function updateGuardedAttendance({
  */
 export async function acquireResolutionLock({
   attendanceId,
-  expectedVersion,
+  expectedVersion = undefined,
   correctionId,
   operationId,
-  leaseMs = DEFAULT_LOCK_LEASE_MS,
+  leaseMs,
+  ttlMs,
   now = new Date(),
 }) {
-  const leaseExpiresAt = new Date(now.getTime() + leaseMs);
+  const effectiveLeaseMs = leaseMs ?? ttlMs ?? DEFAULT_LOCK_LEASE_MS;
+  const leaseExpiresAt = new Date(now.getTime() + effectiveLeaseMs);
 
   const updated = await ArtisanAttendance.findOneAndUpdate(
     {
       _id: attendanceId,
-      __v: expectedVersion,
+      ...(expectedVersion !== undefined ? { __v: expectedVersion } : {}),
       ...unlockedFilter(now),
     },
     [

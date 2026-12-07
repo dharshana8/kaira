@@ -14,6 +14,9 @@ import supplierRoutes from './routes/supplier.routes.js';
 import purchaseOrderRoutes from './routes/purchaseOrder.routes.js';
 import productionRoutes from './routes/production.routes.js';
 import attendanceRoutes from './routes/attendance.routes.js';
+import qualityControlRoutes from './routes/qualityControl.routes.js';
+import paymentsRoutes from './routes/payments.routes.js';
+import deliveryEligibilityRoutes from './routes/deliveryEligibility.routes.js';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware.js';
 
 /**
@@ -75,6 +78,9 @@ export function createApp({
   app.use('/api/purchase-orders', purchaseOrderRoutes);
   app.use('/api/production', productionRoutes);
   app.use('/api/attendance', attendanceRoutes);
+  app.use('/api/quality-control', qualityControlRoutes);
+  app.use('/api/payments', paymentsRoutes);
+  app.use('/api/delivery-eligibility', deliveryEligibilityRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
