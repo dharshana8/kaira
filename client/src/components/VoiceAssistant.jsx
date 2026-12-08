@@ -210,7 +210,7 @@ export default function VoiceAssistant() {
     const rec = new SpeechRecognition()
     rec.lang = lang === 'ta' ? 'ta-IN' : 'en-IN'
     rec.interimResults = true
-    rec.maxAlternatives = 3
+    rec.maxAlternatives = 5
     rec.continuous = false
 
     rec.onstart = () => {
@@ -221,8 +221,9 @@ export default function VoiceAssistant() {
 
     rec.onresult = (evt) => {
       const results = Array.from(evt.results)
+      // Use best alternative from latest result
       const interim = results
-        .map((r) => r[0].transcript)
+        .map((r) => Array.from({ length: r.length }, (_, i) => r[i].transcript).join(' '))
         .join(' ')
       setTranscript(interim)
       transcriptRef.current = interim

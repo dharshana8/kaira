@@ -18,44 +18,52 @@ import { submitDailyCodeAttendance, getArtisanTodayStatus } from './dailyAttenda
 
 const INTENT_PATTERNS = {
   ATTENDANCE_SUBMIT: [
-    /வருகை|ஹாஜர்|attendance|check.?in|check in|கோட்|code|குறியீடு/i,
-    /இன்று வந்தேன்|வேலைக்கு வந்தேன்|வருகை பதிவு/i,
+    // Tamil script
+    /வருகை|ஹாஜர்|கோட்|குறியீடு|இன்று வந்தேன்|வேலைக்கு வந்தேன்|வருகை பதிவு/i,
+    // English / romanized Tamil (Chrome ta-IN transcribes phonetically)
+    /attendance|check.?in|varugai|varikai|varukai|hajar|hazir|code|today code|mark attendance/i,
+    /vandhen|vanden|velaikku|velaikku vandhen|pattivu/i,
   ],
   ATTENDANCE_STATUS: [
-    /வருகை நிலை|attendance status|இன்று வருகை|today attendance/i,
+    /வருகை நிலை|இன்று வருகை/i,
+    /attendance status|today attendance|varugai nilai|indru varugai/i,
   ],
   PAYMENT_CHECK: [
-    /சம்பளம்|ஊதியம்|பணம்|payment|salary|wage|earnings|கூலி/i,
-    /எவ்வளவு பணம்|எவ்வளவு சம்பளம்|எவ்வளவு கூலி/i,
-    /நிலுவை|pending payment|paid amount/i,
+    /சம்பளம்|ஊதியம்|பணம்|கூலி|நிலுவை/i,
+    /salary|payment|wage|earnings|sambalam|ootiyam|panam|kooli|niluvaai|pending payment|paid amount|how much salary|my salary/i,
   ],
   QC_STATUS: [
-    /தரம்|quality|qc|inspection|ஆய்வு|அங்கீகாரம்|approve|reject|நிராகரிப்பு/i,
-    /quality control|தரக் கட்டுப்பாடு|batch status/i,
+    /தரம்|ஆய்வு|அங்கீகாரம்|நிராகரிப்பு|தரக் கட்டுப்பாடு/i,
+    /quality|qc|inspection|approve|reject|batch status|tharam|aayvu/i,
   ],
   PRODUCTION_STATUS: [
-    /வேலை|பணி|production|batch|task|assignment|எவ்வளவு செய்தேன்/i,
-    /என்ன வேலை|என் வேலை|assigned work/i,
+    /வேலை|பணி|எவ்வளவு செய்தேன்|என்ன வேலை|என் வேலை/i,
+    /production|batch|task|assignment|work|my work|what work|velai|pani|en velai/i,
   ],
   PRODUCTION_PROGRESS: [
-    /முடித்தேன்|செய்தேன்|completed|finished|done|பொருட்கள் செய்தேன்/i,
+    /முடித்தேன்|செய்தேன்|பொருட்கள் செய்தேன்/i,
+    /completed|finished|done|mudithean|seithean|items done|pieces done/i,
     /(\d+)\s*(பொருட்கள்|items|pieces|units)/i,
   ],
   INVENTORY_CHECK: [
-    /பொருட்கள்|மூலப்பொருள்|raw material|inventory|stock|கையிருப்பு/i,
-    /எவ்வளவு இருக்கிறது|available stock/i,
+    /பொருட்கள்|மூலப்பொருள்|கையிருப்பு/i,
+    /inventory|stock|raw material|poruttkal|kaiyiruppu|how much stock|available stock/i,
   ],
   HELP: [
-    /உதவி|help|என்ன செய்யலாம்|what can|எப்படி/i,
+    /உதவி|என்ன செய்யலாம்|எப்படி/i,
+    /help|what can|utavi|enna seyyalam/i,
   ],
   CANCEL: [
-    /வேண்டாம்|cancel|நிறுத்து|stop|quit|விடு/i,
+    /வேண்டாம்|நிறுத்து|விடு/i,
+    /cancel|stop|quit|no thanks|vendaam|niruthu/i,
   ],
   CONFIRM_YES: [
-    /^(ஆம்|ஆமாம்|சரி|yes|yeah|ok|okay|ஓகே|correct|맞아|சரிதான்)$/i,
+    /^(ஆம்|ஆமாம்|சரி|சரிதான்|ஓகே)$/i,
+    /^(yes|yeah|ok|okay|correct|right|aam|sari|sarithan|aama|haan|ha)$/i,
   ],
   CONFIRM_NO: [
-    /^(இல்லை|வேண்டாம்|no|nope|தவறு|wrong|incorrect)$/i,
+    /^(இல்லை|வேண்டாம்|தவறு)$/i,
+    /^(no|nope|wrong|incorrect|illai|vendaam|thavaru)$/i,
   ],
 };
 
@@ -70,21 +78,30 @@ function detectIntent(text) {
 // ─── Number extraction (spoken Tamil digits) ─────────────────────────────────
 
 const TAMIL_DIGITS = {
+  // Tamil script
   'பூஜ்யம்': 0, 'ஒன்று': 1, 'இரண்டு': 2, 'மூன்று': 3, 'நான்கு': 4,
   'ஐந்து': 5, 'ஆறு': 6, 'ஏழு': 7, 'எட்டு': 8, 'ஒன்பது': 9,
+  // English words (Chrome ta-IN transcribes numbers in English)
   'zero': 0, 'one': 1, 'two': 2, 'three': 3, 'four': 4,
   'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9,
+  // Romanized Tamil
+  'pujiyam': 0, 'onru': 1, 'irantu': 2, 'moonru': 3, 'nangu': 4,
+  'ainthu': 5, 'aaru': 6, 'ezhu': 7, 'ettu': 8, 'onpathu': 9,
 };
 
 function extractDigitsFromSpeech(text) {
-  // First try direct numeric extraction
-  const directMatch = text.match(/\d+/g);
-  if (directMatch) return directMatch.join('');
+  // Direct numeric digits
+  const directMatch = text.match(/\d+/g)
+  if (directMatch) return directMatch.join('')
 
-  // Then try spoken word digits
-  const words = text.toLowerCase().split(/[\s,]+/);
-  const digits = words.map((w) => TAMIL_DIGITS[w]).filter((d) => d !== undefined);
-  return digits.length > 0 ? digits.join('') : null;
+  // Spoken words — split and map each word
+  const words = text.toLowerCase().trim().split(/[\s,.-]+/)
+  const digits = words.map((w) => TAMIL_DIGITS[w]).filter((d) => d !== undefined)
+  if (digits.length > 0) return digits.join('')
+
+  // Try extracting any digit-like sequence from mixed text
+  const mixed = text.replace(/[^0-9]/g, '')
+  return mixed.length > 0 ? mixed : null
 }
 
 function extractQuantity(text) {
