@@ -10,12 +10,26 @@ function LoginVoiceHint() {
   const speak = () => {
     if (!window.speechSynthesis) return
     window.speechSynthesis.cancel()
-    const utt = new SpeechSynthesisUtterance(
-      'வணக்கம்! கைரா ERP-க்கு வரவேற்கிறோம். உங்கள் மின்னஞ்சல் மற்றும் கடவுச்சொல்லை உள்ளிடவும்.'
-    )
-    utt.lang = 'ta-IN'
-    utt.rate = 0.9
-    window.speechSynthesis.speak(utt)
+    const text = 'வணக்கம்! கைரா ERP-க்கு வரவேற்கிறோம். உங்கள் மின்னஞ்சல் மற்றும் கடவுச்சொல்லை உள்ளிடவும்.'
+    const doSpeak = () => {
+      const utt = new SpeechSynthesisUtterance(text)
+      const voices = window.speechSynthesis.getVoices()
+      const voice = voices.find(v => v.lang === 'ta-IN') ||
+                    voices.find(v => v.lang.startsWith('ta')) ||
+                    voices.find(v => v.lang.startsWith('en')) ||
+                    voices[0]
+      if (voice) { utt.voice = voice; utt.lang = voice.lang } else { utt.lang = 'ta-IN' }
+      utt.rate = 0.88
+      utt.pitch = 1.05
+      utt.volume = 1
+      window.speechSynthesis.speak(utt)
+    }
+    if (window.speechSynthesis.getVoices().length > 0) {
+      doSpeak()
+    } else {
+      window.speechSynthesis.onvoiceschanged = () => { window.speechSynthesis.onvoiceschanged = null; doSpeak() }
+      window.speechSynthesis.getVoices()
+    }
     setSpoken(true)
   }
 

@@ -94,17 +94,52 @@ async function speakText(text, lang = 'ta-IN', onDone) {
   return fallbackSpeak(text, lang, onDone)
 }
 
+function getBestVoice(lang) {
+  const voices = window.speechSynthesis.getVoices()
+  // Try exact match first
+  let v = voices.find((v) => v.lang === lang)
+  // Try language prefix (e.g. ta-IN -> ta)
+  if (!v) v = voices.find((v) => v.lang.startsWith(lang.split('-')[0]))
+  // Fall back to any English voice
+  if (!v) v = voices.find((v) => v.lang.startsWith('en'))
+  // Last resort: first available
+  if (!v && voices.length) v = voices[0]
+  return v || null
+}
+
 function fallbackSpeak(text, lang, onDone) {
   if (!window.speechSynthesis) { onDone?.(); return null }
   window.speechSynthesis.cancel()
-  const utt = new SpeechSynthesisUtterance(text)
-  utt.lang = lang
-  utt.rate = 0.9
-  utt.pitch = 1.0
-  utt.onend = () => onDone?.()
-  utt.onerror = () => onDone?.()
-  window.speechSynthesis.speak(utt)
-  return utt
+
+  const doSpeak = () => {
+    const utt = new SpeechSynthesisUtterance(text)
+    const voice = getBestVoice(lang)
+    if (voice) {
+      utt.voice = voice
+      utt.lang = voice.lang
+    } else {
+      utt.lang = lang
+    }
+    utt.rate = 0.88
+    utt.pitch = 1.05
+    utt.volume = 1
+    utt.onend = () => onDone?.()
+    utt.onerror = () => onDone?.()
+    window.speechSynthesis.speak(utt)
+    return utt
+  }
+
+  // Voices may not be loaded yet on first call
+  if (window.speechSynthesis.getVoices().length > 0) {
+    return doSpeak()
+  }
+  window.speechSynthesis.onvoiceschanged = () => {
+    window.speechSynthesis.onvoiceschanged = null
+    doSpeak()
+  }
+  // Trigger voice load
+  window.speechSynthesis.getVoices()
+  return null
 }
 
 // ─── Main Component ───────────────────────────────────────────────────────────
