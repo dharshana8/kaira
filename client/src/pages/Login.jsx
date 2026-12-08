@@ -1,7 +1,51 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { fireConfetti } from '../components/ConfettiCannon.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
+
+function LoginVoiceHint() {
+  const [spoken, setSpoken] = useState(false)
+  const btnRef = useRef(null)
+
+  const speak = () => {
+    if (!window.speechSynthesis) return
+    window.speechSynthesis.cancel()
+    const utt = new SpeechSynthesisUtterance(
+      'வணக்கம்! கைரா ERP-க்கு வரவேற்கிறோம். உங்கள் மின்னஞ்சல் மற்றும் கடவுச்சொல்லை உள்ளிடவும்.'
+    )
+    utt.lang = 'ta-IN'
+    utt.rate = 0.9
+    window.speechSynthesis.speak(utt)
+    setSpoken(true)
+  }
+
+  // Auto-speak once on mount (requires prior user gesture on some browsers)
+  useEffect(() => {
+    const t = setTimeout(speak, 800)
+    return () => clearTimeout(t)
+  }, [])
+
+  return (
+    <button
+      ref={btnRef}
+      type="button"
+      onClick={speak}
+      title="Login page voice welcome (Tamil)"
+      style={{
+        position: 'fixed', bottom: 28, right: 28, zIndex: 1000,
+        width: 56, height: 56, borderRadius: '50%',
+        background: spoken ? '#10241c' : '#B4232F',
+        color: '#fff', border: 'none', cursor: 'pointer',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        boxShadow: '0 4px 16px rgba(0,0,0,0.25)',
+        fontSize: '1.4rem', transition: 'background 0.2s',
+      }}
+      aria-label="Speak login welcome"
+    >
+      🎙️
+    </button>
+  )
+}
 
 function GoogleMark() {
   return (
@@ -104,6 +148,7 @@ export default function Login() {
   return (
     <div className="kt-auth">
       <style>{loginCss}</style>
+      <LoginVoiceHint />
 
       <aside className="kt-auth-brand">
         <div className="kt-auth-brand-top">

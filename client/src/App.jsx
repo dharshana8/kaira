@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import DashboardLayout from './components/DashboardLayout.jsx'
 import GreetingOverlay from './components/GreetingOverlay.jsx'
+import VoiceAssistant from './components/VoiceAssistant.jsx'
 import { AuthProvider, useAuth } from './context/AuthContext.jsx'
 import ArtisansPage from './pages/ArtisansPage.jsx'
 import AttendancePage from './pages/AttendancePage.jsx'
@@ -43,10 +44,16 @@ function PrivateRoute({ children }) {
   return children
 }
 
+function GlobalVoice() {
+  const { isAuthenticated } = useAuth()
+  return isAuthenticated ? <VoiceAssistant /> : null
+}
+
 export default function App() {
   return (
     <AuthProvider>
       <GreetingOverlay />
+      <GlobalVoice />
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<Login />} />

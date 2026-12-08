@@ -298,10 +298,10 @@ export default function AttendancePage() {
     setError('')
     try {
       await api.post('/attendance/corrections', {
-        attendance: corrModalTarget._id,
+        attendanceId: corrModalTarget._id,
         requestType: corrForm.requestType,
         reason: corrForm.reason.trim(),
-        checkOutTime: corrForm.checkOutTime ? new Date(corrForm.checkOutTime).toISOString() : undefined,
+        requestedCheckOutTime: corrForm.checkOutTime ? new Date(corrForm.checkOutTime).toISOString() : undefined,
       })
       setNotice('Attendance correction request submitted.')
       setCorrModalTarget(null)

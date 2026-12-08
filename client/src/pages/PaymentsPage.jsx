@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
 import api from '../api/client.js'
 import { fireConfetti } from '../components/ConfettiCannon.jsx'
@@ -14,6 +14,230 @@ import {
   formatDate,
 } from '../components/ErpUI.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
+
+// ─── card data ────────────────────────────────────────────────────────────────
+const CARDS = [
+  {
+    id:1, x:'2%',  y:'4%',  w:272, h:168, rot:-15, z:2,
+    bg:'linear-gradient(135deg,#0d2b1e 0%,#1a4a2e 50%,#c9a35c 100%)',
+    label:'Kottravai Treasury', sub:'PAYMENTS & WAGES', num:'4521 •••• •••• 1138',
+    chip:true, symbol:'₹', coin:false,
+  },
+  {
+    id:2, x:'68%', y:'2%',  w:255, h:158, rot:12, z:2,
+    bg:'linear-gradient(135deg,#1a1200 0%,#3d2e00 50%,#d4b86a 100%)',
+    label:'Artisan Wages',     sub:'WAGE LEDGER',      num:'6011 •••• •••• 2274',
+    chip:false, symbol:'₹', coin:true,
+  },
+  {
+    id:3, x:'1%',  y:'36%', w:248, h:154, rot:-9, z:2,
+    bg:'linear-gradient(135deg,#0a1f14 0%,#163324 50%,#7ab87a 100%)',
+    label:'Disbursement',      sub:'APPROVED PAYOUTS', num:'3782 •••• •••• 9901',
+    chip:true, symbol:'₹', coin:false,
+  },
+  {
+    id:4, x:'70%', y:'34%', w:260, h:162, rot:14, z:2,
+    bg:'linear-gradient(135deg,#1a0a1a 0%,#3d1a3d 50%,#c9a35c 100%)',
+    label:'Cluster Finance',   sub:'FINANCE MANAGER',  num:'5178 •••• •••• 4456',
+    chip:false, symbol:'₹', coin:true,
+  },
+  {
+    id:5, x:'3%',  y:'68%', w:240, h:150, rot:-7, z:2,
+    bg:'linear-gradient(135deg,#001a1a 0%,#003333 50%,#c9a35c 100%)',
+    label:'Piece Rate',        sub:'PRODUCTION WAGES', num:'4111 •••• •••• 7723',
+    chip:true, symbol:'₹', coin:false,
+  },
+  {
+    id:6, x:'66%', y:'66%', w:258, h:160, rot:10, z:2,
+    bg:'linear-gradient(135deg,#1a0d00 0%,#3d2000 50%,#e8c97a 100%)',
+    label:'Attendance Wage',   sub:'DAILY RATE',       num:'3566 •••• •••• 8812',
+    chip:false, symbol:'₹', coin:true,
+  },
+  // extra coin / note decorations
+  {
+    id:7, x:'30%', y:'1%',  w:120, h:120, rot:20, z:1,
+    bg:'radial-gradient(circle at 40% 40%,#e8c97a 0%,#c9a35c 40%,#8a6a20 100%)',
+    label:'', sub:'', num:'', chip:false, symbol:'₹', coin:true, isCoin:true,
+  },
+  {
+    id:8, x:'48%', y:'55%', w:100, h:100, rot:-18, z:1,
+    bg:'radial-gradient(circle at 40% 40%,#d4b86a 0%,#a07830 40%,#6a4a10 100%)',
+    label:'', sub:'', num:'', chip:false, symbol:'₹', coin:true, isCoin:true,
+  },
+  {
+    id:9, x:'22%', y:'72%', w:110, h:110, rot:8, z:1,
+    bg:'radial-gradient(circle at 40% 40%,#c9a35c 0%,#8a6a20 40%,#5a4010 100%)',
+    label:'', sub:'', num:'', chip:false, symbol:'₹', coin:true, isCoin:true,
+  },
+]
+
+// ─── single card — tilt driven by global cursor via ref callbacks ──────────────
+function MoneyCard({ card, cursorRef }) {
+  const elRef = useRef(null)
+  const glareRef = useRef(null)
+  const rafRef = useRef(0)
+  const stateRef = useRef({ tx:0, ty:0, cx:0, cy:0 })
+
+  useEffect(() => {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+
+    const animate = () => {
+      const s = stateRef.current
+      s.cx += (s.tx - s.cx) * 0.10
+      s.cy += (s.ty - s.cy) * 0.10
+      const el = elRef.current
+      if (el) {
+        el.style.transform = `rotate(${card.rot}deg) perspective(800px) rotateX(${s.cx.toFixed(2)}deg) rotateY(${s.cy.toFixed(2)}deg)`
+      }
+      if (glareRef.current) {
+        const mag = Math.sqrt(s.cx*s.cx + s.cy*s.cy)
+        glareRef.current.style.opacity = String(Math.min(0.55, mag / 30))
+      }
+      if (Math.abs(s.tx - s.cx) > 0.04 || Math.abs(s.ty - s.cy) > 0.04) {
+        rafRef.current = requestAnimationFrame(animate)
+      } else {
+        rafRef.current = 0
+      }
+    }
+
+    const onGlobalMove = (e) => {
+      const el = elRef.current
+      if (!el) return
+      const r = el.getBoundingClientRect()
+      // use card centre as reference — cursor anywhere on page drives all cards
+      const cx = r.left + r.width / 2
+      const cy = r.top + r.height / 2
+      const dx = (e.clientX - cx) / (window.innerWidth / 2)   // -1..1
+      const dy = (e.clientY - cy) / (window.innerHeight / 2)  // -1..1
+      const maxT = card.isCoin ? 10 : 16
+      stateRef.current.ty = dx * maxT
+      stateRef.current.tx = -dy * maxT
+      // glare position
+      if (glareRef.current) {
+        const px = (e.clientX - r.left) / r.width
+        const py = (e.clientY - r.top) / r.height
+        glareRef.current.style.background = `radial-gradient(circle at ${(px*100).toFixed(1)}% ${(py*100).toFixed(1)}%, rgba(255,255,255,0.65), rgba(255,255,255,0.10) 50%, transparent 72%)`
+      }
+      if (!rafRef.current) rafRef.current = requestAnimationFrame(animate)
+    }
+
+    window.addEventListener('pointermove', onGlobalMove)
+    return () => {
+      window.removeEventListener('pointermove', onGlobalMove)
+      cancelAnimationFrame(rafRef.current)
+    }
+  }, [card.rot, card.isCoin])
+
+  const isNote = !card.isCoin
+
+  return (
+    <div
+      ref={elRef}
+      style={{
+        position: 'absolute',
+        left: card.x,
+        top: card.y,
+        width: card.w,
+        height: card.isCoin ? card.h : card.h,
+        borderRadius: card.isCoin ? '50%' : 18,
+        background: card.bg,
+        boxShadow: card.isCoin
+          ? '0 6px 24px rgba(0,0,0,0.35), inset 0 2px 4px rgba(255,255,255,0.15)'
+          : '0 12px 40px rgba(0,0,0,0.32), 0 2px 8px rgba(0,0,0,0.20)',
+        transform: `rotate(${card.rot}deg)`,
+        transformStyle: 'preserve-3d',
+        willChange: 'transform',
+        overflow: 'hidden',
+        userSelect: 'none',
+        zIndex: card.z,
+        opacity: 0.82,
+      }}
+    >
+      {/* shine band */}
+      <div style={{ position:'absolute', inset:0, background:'linear-gradient(110deg,transparent 35%,rgba(255,255,255,0.07) 50%,transparent 65%)', pointerEvents:'none' }} />
+
+      {isNote && (
+        <>
+          {/* top-left symbol */}
+          <div style={{ position:'absolute', top:14, left:16, fontFamily:'Georgia,serif', fontSize:'1.5rem', color:'rgba(255,255,255,0.22)', lineHeight:1 }}>{card.symbol}</div>
+          {/* card label */}
+          <div style={{ position:'absolute', top:16, left:44, right:14 }}>
+            <div style={{ fontFamily:'Georgia,serif', fontSize:'0.9rem', color:'rgba(255,255,255,0.90)', lineHeight:1.25 }}>{card.label}</div>
+            <div style={{ fontFamily:'ui-monospace,monospace', fontSize:'0.5rem', color:'rgba(201,163,92,0.85)', letterSpacing:'0.2em', marginTop:4 }}>{card.sub}</div>
+          </div>
+          {/* chip */}
+          {card.chip && (
+            <div style={{ position:'absolute', bottom:22, left:16, width:34, height:26, borderRadius:5,
+              background:'linear-gradient(135deg,rgba(201,163,92,0.95),rgba(160,120,48,0.6))',
+              border:'1px solid rgba(201,163,92,0.7)',
+              boxShadow:'inset 0 1px 2px rgba(255,255,255,0.2)'
+            }}>
+              <div style={{ position:'absolute', top:'33%', left:0, right:0, height:1, background:'rgba(160,120,48,0.6)' }} />
+              <div style={{ position:'absolute', top:0, bottom:0, left:'40%', width:1, background:'rgba(160,120,48,0.5)' }} />
+            </div>
+          )}
+          {/* card number */}
+          <div style={{ position:'absolute', bottom:14, left:card.chip?58:16, fontFamily:'ui-monospace,monospace', fontSize:'0.62rem', color:'rgba(255,255,255,0.40)', letterSpacing:'0.10em' }}>{card.num}</div>
+          {/* bottom-right big symbol */}
+          <div style={{ position:'absolute', bottom:10, right:14, fontFamily:'Georgia,serif', fontSize:'1.8rem', color:'rgba(255,255,255,0.08)', lineHeight:1 }}>{card.symbol}</div>
+          {/* contactless waves */}
+          {!card.chip && (
+            <div style={{ position:'absolute', bottom:18, right:16, display:'flex', gap:3, alignItems:'center' }}>
+              {[10,14,18].map((s,i) => (
+                <div key={i} style={{ width:s, height:s, borderRadius:'50%', border:'1.5px solid rgba(201,163,92,0.45)', opacity:0.6+i*0.15 }} />
+              ))}
+            </div>
+          )}
+        </>
+      )}
+
+      {card.isCoin && (
+        <>
+          {/* outer ring */}
+          <div style={{ position:'absolute', inset:8, borderRadius:'50%', border:'2px solid rgba(255,255,255,0.15)' }} />
+          {/* inner ring */}
+          <div style={{ position:'absolute', inset:18, borderRadius:'50%', border:'1px solid rgba(255,255,255,0.10)' }} />
+          {/* centre symbol */}
+          <div style={{ position:'absolute', inset:0, display:'flex', alignItems:'center', justifyContent:'center',
+            fontFamily:'Georgia,serif', fontSize: card.w > 105 ? '2.2rem' : '1.8rem',
+            color:'rgba(255,255,255,0.55)', lineHeight:1 }}>₹</div>
+        </>
+      )}
+
+      {/* glare */}
+      <div ref={glareRef} aria-hidden style={{ position:'absolute', inset:0, borderRadius:'inherit', pointerEvents:'none', opacity:0, mixBlendMode:'overlay' }} />
+    </div>
+  )
+}
+
+// ─── cursor glow dot ──────────────────────────────────────────────────────────
+function CursorGlow() {
+  const ref = useRef(null)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    let raf = 0, tx = -200, ty = -200, cx = -200, cy = -200
+    const move = (e) => { tx = e.clientX; ty = e.clientY; if (!raf) raf = requestAnimationFrame(loop) }
+    const loop = () => {
+      cx += (tx - cx) * 0.18
+      cy += (ty - cy) * 0.18
+      el.style.transform = `translate(${cx.toFixed(1)}px,${cy.toFixed(1)}px) translate(-50%,-50%)`
+      if (Math.abs(tx-cx)>0.3||Math.abs(ty-cy)>0.3) raf = requestAnimationFrame(loop)
+      else raf = 0
+    }
+    window.addEventListener('pointermove', move)
+    return () => { window.removeEventListener('pointermove', move); cancelAnimationFrame(raf) }
+  }, [])
+  return (
+    <div ref={ref} aria-hidden style={{
+      position:'fixed', top:0, left:0, zIndex:9999, pointerEvents:'none',
+      width:28, height:28, borderRadius:'50%',
+      background:'radial-gradient(circle,rgba(201,163,92,0.55) 0%,rgba(201,163,92,0.10) 60%,transparent 100%)',
+      boxShadow:'0 0 18px 6px rgba(201,163,92,0.22)',
+      willChange:'transform',
+    }} />
+  )
+}
 
 const PAYMENT_TYPES = ['ATTENDANCE_WAGE', 'PIECE_RATE', 'ADVANCE', 'DEDUCTION', 'BONUS']
 const WAGE_RATE_TYPES = ['DAILY', 'HOURLY', 'PIECE_RATE']
@@ -225,7 +449,18 @@ export default function PaymentsPage() {
   }
 
   return (
-    <section className="kt-page">
+    <section className="kt-page" style={{ position: 'relative', minHeight: '100vh' }}>
+
+      {/* cursor glow — follows mouse anywhere on page */}
+      <CursorGlow />
+
+      {/* floating money cards — all driven by global cursor */}
+      <div aria-hidden style={{ position:'absolute', inset:0, overflow:'hidden', pointerEvents:'none', zIndex:0 }}>
+        {CARDS.map((c) => <MoneyCard key={c.id} card={c} />)}
+      </div>
+
+      {/* page content */}
+      <div style={{ position:'relative', zIndex:1 }}>
       <PageHeader
         kicker="Workforce & Finance / Payments"
         title="Payments & Wages"
@@ -680,6 +915,7 @@ export default function PaymentsPage() {
           </div>
         </form>
       </Modal>
+      </div>
     </section>
   )
 }

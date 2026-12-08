@@ -17,6 +17,7 @@ import attendanceRoutes from './routes/attendance.routes.js';
 import qualityControlRoutes from './routes/qualityControl.routes.js';
 import paymentsRoutes from './routes/payments.routes.js';
 import deliveryEligibilityRoutes from './routes/deliveryEligibility.routes.js';
+import voiceRoutes from './routes/voice.routes.js';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware.js';
 
 /**
@@ -81,6 +82,7 @@ export function createApp({
   app.use('/api/quality-control', qualityControlRoutes);
   app.use('/api/payments', paymentsRoutes);
   app.use('/api/delivery-eligibility', deliveryEligibilityRoutes);
+  app.use('/api/voice', voiceRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

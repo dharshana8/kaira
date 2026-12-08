@@ -9,8 +9,12 @@ import {
   StatusBadge,
   extractErrorMessage,
   formatDate,
+  formatDateTime,
 } from '../components/ErpUI.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
+
+const QC_DECISIONS = ['APPROVED', 'REJECTED', 'REWORK_REQUIRED']
+const DEFECT_SEVERITIES = ['MINOR', 'MAJOR', 'CRITICAL']
 
 export default function QualityControlPage() {
   const { user } = useAuth()
@@ -35,6 +39,26 @@ export default function QualityControlPage() {
   const [actionNotes, setActionNotes] = useState('')
   const [saving, setSaving] = useState(false)
 
+  // QC Inspections
+  const [inspections, setInspections] = useState([])
+  const [inspModal, setInspModal] = useState(false)
+  const [inspForm, setInspForm] = useState({
+    productionBatch: '',
+    inspectedQuantity: 1,
+    acceptedQuantity: 1,
+    rejectedQuantity: 0,
+    reworkedQuantity: 0,
+    decision: 'APPROVED',
+    remarks: '',
+    defectType: '',
+    defectQty: 0,
+    defectSeverity: 'MINOR',
+  })
+  const [savingInsp, setSavingInsp] = useState(false)
+
+  // Delivery Eligibility
+  const [eligibilityResults, setEligibilityResults] = useState([])
+
   const loadStats = useCallback(async () => {
     try {
       const { data } = await api.get('/quality-control/stats')
@@ -47,16 +71,26 @@ export default function QualityControlPage() {
   const loadQueue = useCallback(async () => {
     setLoading(true)
     try {
-      const { data } = await api.get('/quality-control/queue', { params: { page, limit: 15 } })
-      setBatches(data?.data?.batches || [])
-      setPlans(data?.data?.plans || [])
-      setPagination(data?.data?.pagination || null)
+      if (tab === 'batches' || tab === 'plans') {
+        const { data } = await api.get('/quality-control/queue', { params: { page, limit: 15 } })
+        setBatches(data?.data?.batches || [])
+        setPlans(data?.data?.plans || [])
+        setPagination(data?.data?.pagination || null)
+      } else if (tab === 'inspections') {
+        const { data } = await api.get('/quality-control/inspections', { params: { page, limit: 15 } })
+        setInspections(data?.data?.inspections || [])
+        setPagination(data?.data?.pagination || null)
+      } else if (tab === 'delivery') {
+        const { data } = await api.get('/delivery-eligibility', { params: { page, limit: 15 } })
+        setEligibilityResults(data?.data?.results || [])
+        setPagination(data?.data?.pagination || null)
+      }
     } catch (err) {
-      setError(extractErrorMessage(err, 'Failed to load QC queue.'))
+      setError(extractErrorMessage(err, 'Failed to load QC data.'))
     } finally {
       setLoading(false)
     }
-  }, [page])
+  }, [tab, page])
 
   useEffect(() => {
     loadStats()
@@ -69,6 +103,38 @@ export default function QualityControlPage() {
   const openAction = (type, id, action) => {
     setActionTarget({ type, id, action })
     setActionNotes('')
+  }
+
+  const handleCreateInspection = async (e) => {
+    e.preventDefault()
+    setSavingInsp(true)
+    setError('')
+    try {
+      const payload = {
+        productionBatch: inspForm.productionBatch.trim(),
+        inspectedQuantity: Number(inspForm.inspectedQuantity),
+        acceptedQuantity: Number(inspForm.acceptedQuantity),
+        rejectedQuantity: Number(inspForm.rejectedQuantity),
+        reworkedQuantity: Number(inspForm.reworkedQuantity),
+        decision: inspForm.decision,
+        remarks: inspForm.remarks.trim() || undefined,
+      }
+      if (inspForm.defectType.trim()) {
+        payload.defectDetails = [{
+          defectType: inspForm.defectType.trim(),
+          affectedQuantity: Number(inspForm.defectQty),
+          severity: inspForm.defectSeverity,
+        }]
+      }
+      await api.post('/quality-control/inspections', payload)
+      setNotice('QC inspection recorded.')
+      setInspModal(false)
+      loadQueue()
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to record inspection.'))
+    } finally {
+      setSavingInsp(false)
+    }
   }
 
   const handleAction = async (e) => {
@@ -103,6 +169,31 @@ export default function QualityControlPage() {
         kicker="Operations / Quality Control"
         title="Quality Control"
         subtitle="Inspect production batches and plans in QC_PENDING. Approve or request rework."
+        actions={
+          canWrite && tab === 'inspections' && (
+            <button
+              type="button"
+              className="kt-btn kt-btn-primary"
+              onClick={() => {
+                setInspForm({
+                  productionBatch: '',
+                  inspectedQuantity: 1,
+                  acceptedQuantity: 1,
+                  rejectedQuantity: 0,
+                  reworkedQuantity: 0,
+                  decision: 'APPROVED',
+                  remarks: '',
+                  defectType: '',
+                  defectQty: 0,
+                  defectSeverity: 'MINOR',
+                })
+                setInspModal(true)
+              }}
+            >
+              + Record Inspection
+            </button>
+          )
+        }
       />
 
       <AlertBanner tone="error" message={error} onClose={() => setError('')} />
@@ -154,10 +245,97 @@ export default function QualityControlPage() {
         >
           Plans ({stats?.planPending ?? '…'} pending)
         </button>
+        <button
+          type="button"
+          className={`kt-tab${tab === 'inspections' ? ' is-active' : ''}`}
+          onClick={() => { setTab('inspections'); setPage(1) }}
+        >
+          Inspections
+        </button>
+        <button
+          type="button"
+          className={`kt-tab${tab === 'delivery' ? ' is-active' : ''}`}
+          onClick={() => { setTab('delivery'); setPage(1) }}
+        >
+          Delivery Eligibility
+        </button>
       </div>
 
       {loading ? (
-        <div className="kt-card">Loading QC queue…</div>
+        <div className="kt-card">Loading QC data…</div>
+      ) : tab === 'inspections' ? (
+        inspections.length === 0 ? (
+          <EmptyState title="No inspections recorded" description="Record a QC inspection for a batch in QC_PENDING, QC_APPROVED, or REWORK_REQUIRED status." />
+        ) : (
+          <div className="kt-table-wrap">
+            <table className="kt-table">
+              <thead>
+                <tr>
+                  <th>Inspection #</th>
+                  <th>Batch</th>
+                  <th>Product</th>
+                  <th>Inspected / Accepted / Rejected</th>
+                  <th>Decision</th>
+                  <th>Inspector</th>
+                  <th>Date</th>
+                </tr>
+              </thead>
+              <tbody>
+                {inspections.map((insp) => (
+                  <tr key={insp._id}>
+                    <td className="kt-mono">{insp.inspectionNumber}</td>
+                    <td className="kt-mono">{insp.productionBatch?.batchNumber || '—'}</td>
+                    <td>
+                      <span className="kt-cell-main">{insp.product?.productName || '—'}</span>
+                      <span className="kt-cell-sub kt-mono">{insp.product?.productCode || ''}</span>
+                    </td>
+                    <td className="kt-mono">
+                      {insp.inspectedQuantity} / <span style={{ color: '#1b5e34' }}>{insp.acceptedQuantity}</span> / <span style={{ color: '#b4232f' }}>{insp.rejectedQuantity}</span>
+                    </td>
+                    <td><StatusBadge value={insp.decision} /></td>
+                    <td>{insp.inspector?.name || '—'}</td>
+                    <td>{formatDateTime(insp.inspectionDate)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      ) : tab === 'delivery' ? (
+        eligibilityResults.length === 0 ? (
+          <EmptyState title="No orders in delivery queue" description="Orders in PROCESSING or COMPLETED status with production plans appear here." />
+        ) : (
+          <div className="kt-table-wrap">
+            <table className="kt-table">
+              <thead>
+                <tr>
+                  <th>Order #</th>
+                  <th>Order Status</th>
+                  <th>Plan Status</th>
+                  <th>QC Summary</th>
+                  <th>Delivery Eligible</th>
+                </tr>
+              </thead>
+              <tbody>
+                {eligibilityResults.map((r) => (
+                  <tr key={r.orderId}>
+                    <td className="kt-mono">{r.orderNumber}</td>
+                    <td><StatusBadge value={r.orderStatus} /></td>
+                    <td><StatusBadge value={r.planStatus || 'N/A'} /></td>
+                    <td className="kt-mono">
+                      {r.qcSummary
+                        ? `${r.qcSummary.approvedBatches}/${r.qcSummary.totalBatches} approved`
+                        : '—'}
+                    </td>
+                    <td>
+                      <StatusBadge value={r.deliveryEligible ? 'ELIGIBLE' : 'NOT_ELIGIBLE'} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
       ) : items.length === 0 ? (
         <EmptyState
           title={`No ${tab} in QC_PENDING`}
@@ -270,6 +448,89 @@ export default function QualityControlPage() {
       )}
 
       <PaginationBar pagination={pagination} onPageChange={setPage} />
+
+      {/* Record Inspection Modal */}
+      <Modal
+        open={inspModal}
+        title="Record QC Inspection"
+        onClose={() => setInspModal(false)}
+        footer={
+          <>
+            <button type="button" className="kt-btn kt-btn-secondary" onClick={() => setInspModal(false)}>Cancel</button>
+            <button type="submit" form="insp-form" className="kt-btn kt-btn-primary" disabled={savingInsp}>
+              {savingInsp ? 'Saving…' : 'Record Inspection'}
+            </button>
+          </>
+        }
+      >
+        <form id="insp-form" className="kt-form-grid" onSubmit={handleCreateInspection}>
+          <div className="kt-field is-full">
+            <label>Production Batch ID *</label>
+            <input
+              className="kt-input kt-mono"
+              required
+              placeholder="MongoDB ObjectId of the batch"
+              value={inspForm.productionBatch}
+              onChange={(e) => setInspForm({ ...inspForm, productionBatch: e.target.value })}
+            />
+          </div>
+          <div className="kt-field">
+            <label>Inspected Qty *</label>
+            <input type="number" min={1} step={1} className="kt-input" required
+              value={inspForm.inspectedQuantity}
+              onChange={(e) => setInspForm({ ...inspForm, inspectedQuantity: e.target.value })} />
+          </div>
+          <div className="kt-field">
+            <label>Accepted Qty *</label>
+            <input type="number" min={0} step={1} className="kt-input" required
+              value={inspForm.acceptedQuantity}
+              onChange={(e) => setInspForm({ ...inspForm, acceptedQuantity: e.target.value })} />
+          </div>
+          <div className="kt-field">
+            <label>Rejected Qty *</label>
+            <input type="number" min={0} step={1} className="kt-input" required
+              value={inspForm.rejectedQuantity}
+              onChange={(e) => setInspForm({ ...inspForm, rejectedQuantity: e.target.value })} />
+          </div>
+          <div className="kt-field">
+            <label>Reworked Qty</label>
+            <input type="number" min={0} step={1} className="kt-input"
+              value={inspForm.reworkedQuantity}
+              onChange={(e) => setInspForm({ ...inspForm, reworkedQuantity: e.target.value })} />
+          </div>
+          <div className="kt-field">
+            <label>Decision *</label>
+            <select className="kt-select" required value={inspForm.decision}
+              onChange={(e) => setInspForm({ ...inspForm, decision: e.target.value })}>
+              {QC_DECISIONS.map((d) => <option key={d} value={d}>{d}</option>)}
+            </select>
+          </div>
+          <div className="kt-field is-full">
+            <label>Remarks</label>
+            <textarea className="kt-textarea" rows={2} value={inspForm.remarks}
+              onChange={(e) => setInspForm({ ...inspForm, remarks: e.target.value })} />
+          </div>
+          <div className="kt-field">
+            <label>Defect Type (optional)</label>
+            <input className="kt-input" placeholder="e.g. Colour bleed"
+              value={inspForm.defectType}
+              onChange={(e) => setInspForm({ ...inspForm, defectType: e.target.value })} />
+          </div>
+          <div className="kt-field">
+            <label>Defect Qty</label>
+            <input type="number" min={0} step={1} className="kt-input"
+              value={inspForm.defectQty}
+              onChange={(e) => setInspForm({ ...inspForm, defectQty: e.target.value })} />
+          </div>
+          <div className="kt-field">
+            <label>Defect Severity</label>
+            <select className="kt-select" value={inspForm.defectSeverity}
+              onChange={(e) => setInspForm({ ...inspForm, defectSeverity: e.target.value })}>
+              {DEFECT_SEVERITIES.map((s) => <option key={s} value={s}>{s}</option>)}
+            </select>
+          </div>
+        </form>
+      </Modal>
 
       {/* Approve / Reject modal */}
       <Modal

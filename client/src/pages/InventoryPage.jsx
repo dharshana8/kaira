@@ -64,6 +64,7 @@ export default function InventoryPage() {
     productName: '',
     productCode: '',
     category: '',
+    cluster: '',
     unit: 'piece',
     basePrice: 0,
     sellingPrice: 0,
@@ -178,7 +179,7 @@ export default function InventoryPage() {
     e.preventDefault()
     setError('')
     try {
-      await api.post('/products', {
+      const payload = {
         productName: prodForm.productName.trim(),
         productCode: prodForm.productCode.trim().toUpperCase(),
         category: prodForm.category,
@@ -186,7 +187,9 @@ export default function InventoryPage() {
         basePrice: Number(prodForm.basePrice),
         sellingPrice: Number(prodForm.sellingPrice),
         description: prodForm.description.trim() || undefined,
-      })
+      }
+      if (prodForm.cluster) payload.cluster = prodForm.cluster
+      await api.post('/products', payload)
       setNotice(`Product "${prodForm.productName}" created.`)
       setProdModal(false)
       loadData()
@@ -243,6 +246,7 @@ export default function InventoryPage() {
                       productName: '',
                       productCode: '',
                       category: categories[0]?._id || '',
+                      cluster: clusters[0]?._id || '',
                       unit: 'piece',
                       basePrice: 0,
                       sellingPrice: 0,
@@ -738,6 +742,21 @@ export default function InventoryPage() {
               {categories.map((c) => (
                 <option key={c._id} value={c._id}>
                   {c.categoryName || c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="kt-field">
+            <label>Cluster (optional)</label>
+            <select
+              className="kt-select"
+              value={prodForm.cluster}
+              onChange={(e) => setProdForm({ ...prodForm, cluster: e.target.value })}
+            >
+              <option value="">All clusters</option>
+              {clusters.map((c) => (
+                <option key={c._id} value={c._id}>
+                  {c.clusterName}
                 </option>
               ))}
             </select>

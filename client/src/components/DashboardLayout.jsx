@@ -1,5 +1,5 @@
-import { AnimatePresence, motion } from 'framer-motion'
-import { useEffect, useMemo, useReducedMotion, useState } from 'react'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import api from '../api/client.js'
 import { formatUserRole, useAuth } from '../context/AuthContext.jsx'
@@ -20,16 +20,40 @@ function makeMono(name = 'Kottravai Cluster') {
   return (words[0][0] + words[1][0]).toUpperCase()
 }
 
+const NAV_ORDER = [
+  '/overview', '/orders', '/customers', '/production', '/quality-control',
+  '/inventory', '/procurement', '/artisans', '/attendance', '/payments',
+]
+
+function getDir(from, to) {
+  const fi = NAV_ORDER.findIndex(p => from.startsWith(p))
+  const ti = NAV_ORDER.findIndex(p => to.startsWith(p))
+  if (fi === -1 || ti === -1) return 1
+  return ti >= fi ? 1 : -1
+}
+
 function PageTransition({ children }) {
   const reduced = useReducedMotion()
+  const location = useLocation()
+  const prevPath = useRef(location.pathname)
+  const dir = useRef(1)
+
+  const from = prevPath.current
+  const to = location.pathname
+  if (from !== to) {
+    dir.current = getDir(from, to)
+    prevPath.current = to
+  }
+
   if (reduced) return <>{children}</>
   return (
     <motion.div
-      initial={{ opacity: 0, x: 8 }}
-      animate={{ opacity: 1, x: 0 }}
-      exit={{ opacity: 0, x: -8 }}
-      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-      style={{ minHeight: 0 }}
+      key={location.pathname}
+      initial={{ rotateY: dir.current * 90, opacity: 0, scale: 0.95 }}
+      animate={{ rotateY: 0, opacity: 1, scale: 1 }}
+      exit={{ rotateY: dir.current * -90, opacity: 0, scale: 0.95 }}
+      transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+      style={{ position: 'absolute', inset: 0, minHeight: 0, willChange: 'transform', transformStyle: 'preserve-3d', backfaceVisibility: 'hidden' }}
     >
       {children}
     </motion.div>
@@ -181,7 +205,7 @@ export default function DashboardLayout() {
         </header>
 
         <main className="kt-main">
-          <AnimatePresence mode="wait" initial={false}>
+          <AnimatePresence mode="sync" initial={false}>
             <PageTransition key={location.pathname}>
               <Outlet context={{ activeWorkspace, activeItem }} />
             </PageTransition>
@@ -294,7 +318,13 @@ const shellCss = `
 .kt-main {
   flex: 1;
   min-width: 0;
+  position: relative;
+  overflow: hidden;
   margin: 0;
+  padding: 0;
+  perspective: 1200px;
+}
+.kt-main > * {
   padding: 28px 40px 80px;
 }
 @media (max-width: 860px) {
