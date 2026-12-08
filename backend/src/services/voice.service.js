@@ -16,54 +16,73 @@ import { submitDailyCodeAttendance, getArtisanTodayStatus } from './dailyAttenda
 
 // ─── Intent detection ────────────────────────────────────────────────────────
 
+// Rural Tamil Nadu dialect — Chrome ta-IN transcribes Tamil speech as romanized English.
+// Each pattern covers: Tamil script + romanized variants + colloquial spellings + English.
 const INTENT_PATTERNS = {
   ATTENDANCE_SUBMIT: [
-    // Tamil script
-    /வருகை|ஹாஜர்|கோட்|குறியீடு|இன்று வந்தேன்|வேலைக்கு வந்தேன்|வருகை பதிவு/i,
-    // English / romanized Tamil (Chrome ta-IN transcribes phonetically)
-    /attendance|check.?in|varugai|varikai|varukai|hajar|hazir|code|today code|mark attendance/i,
-    /vandhen|vanden|velaikku|velaikku vandhen|pattivu/i,
+    /வருகை|ஹாஜர்|கோட்|குறியீடு|இன்று வந்தேன்|வேலைக்கு வந்தேன்|வருகை பதிவு|வந்துட்டேன்|வந்தேன்/i,
+    /attendance|check.?in|varugai|varikai|varukai|varukaai|varugaai/i,
+    /hajar|hazir|hajaru|code|koodu|kodu|kuriyeedu|kuriyidu/i,
+    /vandhen|vanden|vanduten|vandutaen|velaikku vandhen|velaikku vanthen/i,
+    /pattivu|pativu|mark attendance|today code|indru code|inniki code/i,
+    /வந்துட்டேன்|வேலைக்கு வந்தேன்|இன்னிக்கு வந்தேன்|ஹாஜர் போடு/i,
   ],
   ATTENDANCE_STATUS: [
-    /வருகை நிலை|இன்று வருகை/i,
-    /attendance status|today attendance|varugai nilai|indru varugai/i,
+    /வருகை நிலை|இன்று வருகை|இன்னிக்கு வருகை|வருகை பார்/i,
+    /attendance status|today attendance|varugai nilai|indru varugai|innikku varugai/i,
+    /vandhenaa|vanthenaa|check attendance|my attendance/i,
   ],
   PAYMENT_CHECK: [
-    /சம்பளம்|ஊதியம்|பணம்|கூலி|நிலுவை/i,
-    /salary|payment|wage|earnings|sambalam|ootiyam|panam|kooli|niluvaai|pending payment|paid amount|how much salary|my salary/i,
+    /சம்பளம்|ஊதியம்|பணம்|கூலி|நிலுவை|சம்பளம் எவ்வளவு|கூலி கிடைக்குமா|பணம் வந்துச்சா/i,
+    /sambalam|samabalam|samabala|ootiyam|panam|kooli|kooly|kuli/i,
+    /niluvaai|niluvai|salary|payment|wage|wages|earnings/i,
+    /how much salary|my salary|my payment|en sambalam|en kooli|en panam/i,
+    /paid|pending payment|paid amount|pana paaru|panam paaru|sambalam paaru/i,
+    /எவ்வளவு பணம்|எவ்வளவு கூலி|எவ்வளவு சம்பளம்|பணம் கிடைச்சதா/i,
   ],
   QC_STATUS: [
-    /தரம்|ஆய்வு|அங்கீகாரம்|நிராகரிப்பு|தரக் கட்டுப்பாடு/i,
-    /quality|qc|inspection|approve|reject|batch status|tharam|aayvu/i,
+    /தரம்|ஆய்வு|அங்கீகாரம்|நிராகரிப்பு|தரக் கட்டுப்பாடு|தரம் பார்|ஆய்வு நிலை/i,
+    /quality|qc|inspection|approve|reject|tharam|aayvu|aangikaram/i,
+    /batch status|quality check|tharama irukka|tharama paaru/i,
   ],
   PRODUCTION_STATUS: [
-    /வேலை|பணி|எவ்வளவு செய்தேன்|என்ன வேலை|என் வேலை/i,
-    /production|batch|task|assignment|work|my work|what work|velai|pani|en velai/i,
+    /வேலை|பணி|என்ன வேலை|என் வேலை|வேலை என்ன|வேலை பார்|எவ்வளவு வேலை/i,
+    /production|batch|task|assignment|work|my work|what work/i,
+    /velai|pani|en velai|enna velai|velai paaru|velai enna|vela enna/i,
+    /என்ன பண்றது|என்ன செய்யணும்|வேலை இருக்கா/i,
   ],
   PRODUCTION_PROGRESS: [
-    /முடித்தேன்|செய்தேன்|பொருட்கள் செய்தேன்/i,
-    /completed|finished|done|mudithean|seithean|items done|pieces done/i,
-    /(\d+)\s*(பொருட்கள்|items|pieces|units)/i,
+    /முடித்தேன்|செய்தேன்|பொருட்கள் செய்தேன்|முடிச்சேன்|பண்ணிட்டேன்|செஞ்சேன்/i,
+    /completed|finished|done|mudithean|mudichaen|mudichen|seithean|seichaen/i,
+    /panniten|pannittaen|items done|pieces done|work done|velai mudichen/i,
+    /(\d+)\s*(பொருட்கள்|items|pieces|units|பீஸ்|nos)/i,
+    /எத்தனை முடிச்சேன்|எத்தனை பண்ணினேன்|progress சொல்|முன்னேற்றம்/i,
   ],
   INVENTORY_CHECK: [
-    /பொருட்கள்|மூலப்பொருள்|கையிருப்பு/i,
-    /inventory|stock|raw material|poruttkal|kaiyiruppu|how much stock|available stock/i,
+    /பொருட்கள்|மூலப்பொருள்|கையிருப்பு|ஸ்டாக்|பொருள் இருக்கா/i,
+    /inventory|stock|raw material|poruttkal|porul|kaiyiruppu|kaiyiruppu paaru/i,
+    /how much stock|available stock|stock paaru|stock irukka|material irukka/i,
+    /எவ்வளவு இருக்கு|பொருள் எவ்வளவு|ஸ்டாக் எவ்வளவு/i,
   ],
   HELP: [
-    /உதவி|என்ன செய்யலாம்|எப்படி/i,
-    /help|what can|utavi|enna seyyalam/i,
+    /உதவி|என்ன செய்யலாம்|எப்படி|என்ன கேக்கலாம்|என்ன சொல்லலாம்/i,
+    /help|what can|utavi|enna seyyalam|enna kekkalam|eppadi/i,
+    /what to say|how to use|guide|கைடு/i,
   ],
   CANCEL: [
-    /வேண்டாம்|நிறுத்து|விடு/i,
-    /cancel|stop|quit|no thanks|vendaam|niruthu/i,
+    /வேண்டாம்|நிறுத்து|விடு|போதும்|நிறுத்துங்க|வேண்டாம்டா/i,
+    /cancel|stop|quit|no thanks|vendaam|vendaanda|niruthu|podum|vida/i,
+    /nevermind|never mind|forget it/i,
   ],
   CONFIRM_YES: [
-    /^(ஆம்|ஆமாம்|சரி|சரிதான்|ஓகே)$/i,
-    /^(yes|yeah|ok|okay|correct|right|aam|sari|sarithan|aama|haan|ha)$/i,
+    /^(ஆம்|ஆமாம்|சரி|சரிதான்|ஓகே|ஆமா|சரிங்க|ஆங்|ஆமாங்க|சரிதாங்க)$/i,
+    /^(yes|yeah|ok|okay|correct|right|yep|yup|sure)$/i,
+    /^(aam|aama|aamaa|sari|saari|sarithan|sarithaanga|aang|aangh|ha|haan|haa)$/i,
   ],
   CONFIRM_NO: [
-    /^(இல்லை|வேண்டாம்|தவறு)$/i,
-    /^(no|nope|wrong|incorrect|illai|vendaam|thavaru)$/i,
+    /^(இல்லை|வேண்டாம்|தவறு|இல்லடா|வேண்டாமடா|இல்லங்க)$/i,
+    /^(no|nope|wrong|incorrect|nah|not really)$/i,
+    /^(illai|illaida|vendaam|vendaanda|thavaru|thavarunga|illa)$/i,
   ],
 };
 
@@ -77,36 +96,58 @@ function detectIntent(text) {
 
 // ─── Number extraction (spoken Tamil digits) ─────────────────────────────────
 
+// All variants Chrome ta-IN / en-IN may produce for Tamil digit words
 const TAMIL_DIGITS = {
   // Tamil script
-  'பூஜ்யம்': 0, 'ஒன்று': 1, 'இரண்டு': 2, 'மூன்று': 3, 'நான்கு': 4,
-  'ஐந்து': 5, 'ஆறு': 6, 'ஏழு': 7, 'எட்டு': 8, 'ஒன்பது': 9,
-  // English words (Chrome ta-IN transcribes numbers in English)
-  'zero': 0, 'one': 1, 'two': 2, 'three': 3, 'four': 4,
-  'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9,
-  // Romanized Tamil
-  'pujiyam': 0, 'onru': 1, 'irantu': 2, 'moonru': 3, 'nangu': 4,
-  'ainthu': 5, 'aaru': 6, 'ezhu': 7, 'ettu': 8, 'onpathu': 9,
+  'பூஜ்யம்':0,'ஒன்று':1,'இரண்டு':2,'மூன்று':3,'நான்கு':4,
+  'ஐந்து':5,'ஆறு':6,'ஏழு':7,'எட்டு':8,'ஒன்பது':9,
+  // English (Chrome transcribes spoken numbers in English)
+  'zero':0,'one':1,'two':2,'three':3,'four':4,
+  'five':5,'six':6,'seven':7,'eight':8,'nine':9,
+  // Romanized Tamil — standard
+  'onru':1,'irantu':2,'moonru':3,'nangu':4,'ainthu':5,'aaru':6,'ezhu':7,'ettu':8,'onpathu':9,
+  // Romanized Tamil — colloquial rural variants
+  'onnu':1,'onno':1,'onu':1,'rendu':2,'randu':2,'rentu':2,'moonu':3,'moonnu':3,'naalu':4,'naalu':4,
+  'nalu':4,'nangu':4,'anju':5,'aanju':5,'aaru':6,'aru':6,'airu':6,'ezhu':7,'ezu':7,'yezhu':7,
+  'ettu':8,'etdu':8,'pathu':9,'onbathu':9,'onpathu':9,'ombathu':9,
+  // Spoken as "number one", "number two" etc
+  'number one':1,'number two':2,'number three':3,'number four':4,'number five':5,
+  'number six':6,'number seven':7,'number eight':8,'number nine':9,'number zero':0,
 };
 
 function extractDigitsFromSpeech(text) {
-  // Direct numeric digits
-  const directMatch = text.match(/\d+/g)
+  const t = text.toLowerCase().trim()
+
+  // Direct numeric digits first
+  const directMatch = t.match(/\d+/g)
   if (directMatch) return directMatch.join('')
 
-  // Spoken words — split and map each word
-  const words = text.toLowerCase().trim().split(/[\s,.-]+/)
-  const digits = words.map((w) => TAMIL_DIGITS[w]).filter((d) => d !== undefined)
+  // Try multi-word phrases like "number one"
+  for (const [phrase, val] of Object.entries(TAMIL_DIGITS)) {
+    if (phrase.includes(' ') && t.includes(phrase)) {
+      // replace matched phrase with digit and recurse
+      return extractDigitsFromSpeech(t.replace(phrase, String(val)))
+    }
+  }
+
+  // Single word per token
+  const words = t.split(/[\s,.-]+/)
+  const digits = words.map(w => TAMIL_DIGITS[w]).filter(d => d !== undefined)
   if (digits.length > 0) return digits.join('')
 
-  // Try extracting any digit-like sequence from mixed text
-  const mixed = text.replace(/[^0-9]/g, '')
-  return mixed.length > 0 ? mixed : null
+  // Strip non-digits as last resort
+  const stripped = t.replace(/[^0-9]/g, '')
+  return stripped.length > 0 ? stripped : null
 }
 
 function extractQuantity(text) {
-  const m = text.match(/(\d+)/);
-  return m ? parseInt(m[1], 10) : null;
+  // Direct number
+  const m = text.match(/(\d+)/)
+  if (m) return parseInt(m[1], 10)
+  // Spoken word digit
+  const digits = extractDigitsFromSpeech(text)
+  if (digits) return parseInt(digits, 10)
+  return null
 }
 
 // ─── Tamil response templates ─────────────────────────────────────────────────
