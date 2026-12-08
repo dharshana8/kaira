@@ -94,50 +94,49 @@ async function speakText(text, lang = 'ta-IN', onDone) {
   return fallbackSpeak(text, lang, onDone)
 }
 
-function getBestVoice(lang) {
-  const voices = window.speechSynthesis.getVoices()
-  // Try exact match first
-  let v = voices.find((v) => v.lang === lang)
-  // Try language prefix (e.g. ta-IN -> ta)
-  if (!v) v = voices.find((v) => v.lang.startsWith(lang.split('-')[0]))
-  // Fall back to any English voice
-  if (!v) v = voices.find((v) => v.lang.startsWith('en'))
-  // Last resort: first available
-  if (!v && voices.length) v = voices[0]
-  return v || null
+// ─── ResponsiveVoice helper ───────────────────────────────────────────────────
+// ResponsiveVoice is loaded via CDN in index.html and supports Tamil natively.
+// Voice names: 'Tamil Female', 'Tamil Male', 'UK English Female', etc.
+
+function rvSpeak(text, lang, onDone) {
+  const rv = window.responsiveVoice
+  if (!rv) return false
+  const voiceName = lang === 'ta-IN' || lang === 'ta' ? 'Tamil Female' : 'UK English Female'
+  rv.cancel()
+  rv.speak(text, voiceName, {
+    rate: 0.9,
+    pitch: 1,
+    volume: 1,
+    onend: () => onDone?.(),
+    onerror: () => onDone?.(),
+  })
+  return true
 }
 
 function fallbackSpeak(text, lang, onDone) {
+  // Try ResponsiveVoice first (Tamil support)
+  if (rvSpeak(text, lang, onDone)) return null
+
+  // Browser Web Speech API fallback
   if (!window.speechSynthesis) { onDone?.(); return null }
   window.speechSynthesis.cancel()
 
   const doSpeak = () => {
     const utt = new SpeechSynthesisUtterance(text)
-    const voice = getBestVoice(lang)
-    if (voice) {
-      utt.voice = voice
-      utt.lang = voice.lang
-    } else {
-      utt.lang = lang
-    }
-    utt.rate = 0.88
-    utt.pitch = 1.05
-    utt.volume = 1
+    const voices = window.speechSynthesis.getVoices()
+    const voice = voices.find(v => v.lang === lang) ||
+                  voices.find(v => v.lang.startsWith(lang.split('-')[0])) ||
+                  voices.find(v => v.lang.startsWith('en')) ||
+                  voices[0]
+    if (voice) { utt.voice = voice; utt.lang = voice.lang } else { utt.lang = lang }
+    utt.rate = 0.88; utt.pitch = 1.05; utt.volume = 1
     utt.onend = () => onDone?.()
     utt.onerror = () => onDone?.()
     window.speechSynthesis.speak(utt)
-    return utt
   }
 
-  // Voices may not be loaded yet on first call
-  if (window.speechSynthesis.getVoices().length > 0) {
-    return doSpeak()
-  }
-  window.speechSynthesis.onvoiceschanged = () => {
-    window.speechSynthesis.onvoiceschanged = null
-    doSpeak()
-  }
-  // Trigger voice load
+  if (window.speechSynthesis.getVoices().length > 0) { doSpeak(); return null }
+  window.speechSynthesis.onvoiceschanged = () => { window.speechSynthesis.onvoiceschanged = null; doSpeak() }
   window.speechSynthesis.getVoices()
   return null
 }
