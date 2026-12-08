@@ -559,24 +559,33 @@ export default function VoiceAssistant() {
 
 const QUICK_ACTIONS = {
   ta: [
+    { label: '🟢 உள்நுழை', text: 'check in' },
+    { label: '🔴 வெளியேறு', text: 'check out' },
+    { label: '☕ Break', text: 'break எடுக்கிறேன்' },
     { label: '📋 வருகை', text: 'வருகை பதிவு செய்' },
     { label: '💰 சம்பளம்', text: 'என் சம்பளம் எவ்வளவு' },
     { label: '🔨 வேலை', text: 'என் வேலை என்ன' },
-    { label: '📦 பொருட்கள்', text: 'பொருட்கள் எவ்வளவு இருக்கிறது' },
     { label: '✋ ரத்து', text: 'வேண்டாம்' },
   ],
   en: [
+    { label: '🟢 Check In', text: 'check in' },
+    { label: '🔴 Check Out', text: 'check out' },
+    { label: '☕ Break', text: 'start break' },
     { label: '📋 Attendance', text: 'mark my attendance' },
     { label: '💰 Salary', text: 'check my salary' },
     { label: '🔨 Work', text: 'check my work' },
-    { label: '📦 Stock', text: 'check inventory' },
     { label: '✋ Cancel', text: 'cancel' },
   ],
 }
 
 const ACTION_LABELS = {
   ATTENDANCE_SUBMITTED: 'வருகை பதிவு செய்யப்பட்டது',
+  CHECKED_IN: 'உள்நுழைந்தீர்கள்',
+  CHECKED_OUT: 'வெளியேறினீர்கள்',
+  BREAK_STARTED: 'Break தொடங்கியது',
+  BREAK_ENDED: 'Break முடிந்தது',
   PROGRESS_RECORDED: 'முன்னேற்றம் பதிவு செய்யப்பட்டது',
+  QC_INSPECTION_RECORDED: 'QC ஆய்வு பதிவு செய்யப்பட்டது',
 }
 
 // ─── Icons ────────────────────────────────────────────────────────────────────

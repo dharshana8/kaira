@@ -20,6 +20,8 @@ export default function Overview() {
     productionSummary: null,
     myAssignments: [],
     myAttendance: [],
+    pendingCorrections: 0,
+    pendingPOs: 0,
   })
 
   useEffect(() => {
@@ -37,6 +39,8 @@ export default function Overview() {
         productionSummary: null,
         myAssignments: [],
         myAttendance: [],
+        pendingCorrections: 0,
+        pendingPOs: 0,
       }
 
       const clusterParam =
@@ -66,6 +70,12 @@ export default function Overview() {
                 const items = payload.inventory || payload.items || []
                 next.lowStockItems = payload.pagination?.total ?? items.length
                 next.lowStockList = items
+              })
+              .catch(() => {}),
+            api
+              .get('/attendance/corrections/my', { params: { status: 'PENDING', limit: 1 } })
+              .then(({ data }) => {
+                next.pendingCorrections = data?.data?.pagination?.total ?? 0
               })
               .catch(() => {}),
           ]
@@ -113,6 +123,25 @@ export default function Overview() {
               .then(({ data }) => {
                 const payload = data?.data || {}
                 next.totalArtisans = payload.pagination?.total ?? payload.artisans?.length ?? 0
+              })
+              .catch(() => {}),
+
+            api
+              .get('/purchase-orders', {
+                params: { status: 'SUBMITTED', limit: 1, ...(clusterParam ? { cluster: clusterParam } : {}) },
+              })
+              .then(({ data }) => {
+                const payload = data?.data || {}
+                next.pendingPOs = payload.pagination?.total ?? payload.purchaseOrders?.length ?? 0
+              })
+              .catch(() => {}),
+
+            api
+              .get('/attendance/corrections', {
+                params: { status: 'PENDING', limit: 1, ...(clusterParam ? { cluster: clusterParam } : {}) },
+              })
+              .then(({ data }) => {
+                next.pendingCorrections = data?.data?.pagination?.total ?? 0
               })
               .catch(() => {}),
           ]
@@ -189,6 +218,11 @@ export default function Overview() {
               <b>{loading ? '—' : metrics.lowStockItems}</b>
               <small>Cluster materials below reorder</small>
             </article>
+            <article className="kt-ov-stat">
+              <span>PENDING CORRECTIONS</span>
+              <b>{loading ? '—' : metrics.pendingCorrections}</b>
+              <small>Attendance correction requests</small>
+            </article>
           </>
         ) : (
           <>
@@ -211,6 +245,11 @@ export default function Overview() {
               <span>LOW STOCK ALERTS</span>
               <b>{loading ? '—' : metrics.lowStockItems}</b>
               <small>Raw materials below reorder</small>
+            </article>
+            <article className="kt-ov-stat">
+              <span>PENDING APPROVALS</span>
+              <b>{loading ? '—' : metrics.pendingPOs + metrics.pendingCorrections}</b>
+              <small>POs &amp; attendance corrections</small>
             </article>
           </>
         )}
@@ -273,48 +312,42 @@ export default function Overview() {
                 </p>
               </div>
             )
-          ) : metrics.lowStockList.length > 0 ? (
-            <ul>
-              {metrics.lowStockList.map((item) => (
-                <li key={item._id}>
-                  <div>
-                    <b>{item.rawMaterial?.materialName || 'Raw Material'}</b>
-                    <small>{item.cluster?.clusterName || activeWorkspace?.name}</small>
-                  </div>
-                  <div>
-                    <b>
-                      {item.availableQuantity ?? item.quantityOnHand ?? 0}{' '}
-                      {item.rawMaterial?.unit || ''}
-                    </b>
-                    <small>Reorder: {item.reorderLevel ?? 0}</small>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          ) : metrics.recentOrders.length > 0 ? (
-            <ul>
-              {metrics.recentOrders.map((order) => (
-                <li key={order._id}>
-                  <div>
-                    <b>{order.orderNumber || 'Order'}</b>
-                    <small>{order.customer?.customerName || 'Customer order'}</small>
-                  </div>
-                  <div>
-                    <b>{order.status}</b>
-                    <small>{order.priority || 'NORMAL'}</small>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <div className="kt-ov-empty">
-              <b>Workspace ready</b>
-              <p>
-                Your Kottravai Cluster session is active. Select any module from the left
-                navigation to manage clusters, orders, inventory, production, and attendance.
-              </p>
-            </div>
-          )}
+          ) : (() => {
+            const alerts = []
+            const qcPending = metrics.productionSummary?.batchesByStatus?.QC_PENDING ?? 0
+            if (!loading && qcPending > 0)
+              alerts.push({ key: 'qc', label: 'Batches awaiting QC inspection', count: qcPending, path: '/qc', badge: 'QC QUEUE' })
+            if (!loading && metrics.pendingPOs > 0)
+              alerts.push({ key: 'po', label: 'Purchase Orders awaiting approval', count: metrics.pendingPOs, path: '/procurement', badge: 'APPROVAL' })
+            if (!loading && metrics.pendingCorrections > 0)
+              alerts.push({ key: 'corr', label: 'Attendance corrections pending review', count: metrics.pendingCorrections, path: '/attendance', badge: 'REVIEW' })
+            if (!loading && metrics.lowStockItems > 0)
+              alerts.push({ key: 'stock', label: 'Raw materials below reorder level', count: metrics.lowStockItems, path: '/inventory', badge: 'LOW STOCK' })
+            if (!loading && metrics.recentOrders.some(o => o.status === 'PENDING'))
+              alerts.push({ key: 'orders', label: 'Orders awaiting confirmation', count: metrics.recentOrders.filter(o => o.status === 'PENDING').length, path: '/orders', badge: 'PENDING' })
+
+            return alerts.length > 0 ? (
+              <ul>
+                {alerts.map((a) => (
+                  <li key={a.key} className="kt-ov-alert-row" onClick={() => navigate(a.path)} style={{ cursor: 'pointer' }}>
+                    <div>
+                      <b>{a.label}</b>
+                      <small>Click to review</small>
+                    </div>
+                    <div>
+                      <b className="kt-ov-alert-count">{a.count}</b>
+                      <small className="kt-ov-alert-badge">{a.badge}</small>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="kt-ov-empty">
+                <b>All clear</b>
+                <p>No pending approvals, low stock alerts, or corrections requiring attention.</p>
+              </div>
+            )
+          })()}
         </div>
       </section>
     </div>
@@ -501,6 +534,26 @@ const overviewCss = `
   margin: 0;
   color: #5b6b61;
   line-height: 1.5;
+}
+.kt-ov-alert-row:hover {
+  background: #f5f0e8;
+  border-radius: 8px;
+  margin: 0 -8px;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+.kt-ov-alert-count {
+  color: #B4232F !important;
+}
+.kt-ov-alert-badge {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: #fef2f2;
+  color: #B4232F !important;
+  font-size: 0.65rem !important;
+  font-weight: 700;
+  letter-spacing: 0.04em;
 }
 @media (max-width: 1080px) {
   .kt-ov-kpis {
