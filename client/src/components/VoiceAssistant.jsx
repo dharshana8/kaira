@@ -586,6 +586,9 @@ const ACTION_LABELS = {
   BREAK_ENDED: 'Break முடிந்தது',
   PROGRESS_RECORDED: 'முன்னேற்றம் பதிவு செய்யப்பட்டது',
   QC_INSPECTION_RECORDED: 'QC ஆய்வு பதிவு செய்யப்பட்டது',
+  CORRECTION_SUBMITTED: 'திருத்த கோரிக்கை அனுப்பப்பட்டது',
+  TASK_UPDATED: 'பணி நிலை மாற்றப்பட்டது',
+  MATERIAL_REQUEST_CREATED: 'பொருள் கோரிக்கை உருவாக்கப்பட்டது',
 }
 
 // ─── Icons ────────────────────────────────────────────────────────────────────

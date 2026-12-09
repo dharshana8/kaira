@@ -5,15 +5,21 @@
  * All ERP operations go through existing services/models — no direct DB queries here.
  */
 
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import { Artisan } from '../models/artisan.model.js';
 import { ArtisanAssignment } from '../models/artisanAssignment.model.js';
 import { ArtisanAttendance } from '../models/artisanAttendance.model.js';
 import { Inventory } from '../models/inventory.model.js';
 import { PaymentRecord } from '../models/paymentRecord.model.js';
 import { ProductionBatch } from '../models/productionBatch.model.js';
+import { Supplier } from '../models/supplier.model.js';
 import { AppError } from '../utils/appError.js';
 import { submitDailyCodeAttendance, getArtisanTodayStatus } from './dailyAttendanceCode.service.js';
 import { checkInArtisan, checkOutArtisan, startArtisanBreak, endArtisanBreak, listMyAttendance } from './attendance.service.js';
+import { submitCorrection } from './attendanceCorrection.service.js';
+import { listProductionTasks, updateProductionTaskStatus } from './productionTask.service.js';
+import { getProcurementSuggestions } from './inventory.service.js';
+import { createPurchaseOrder } from './purchaseOrder.service.js';
 
 // ─── Intent detection ────────────────────────────────────────────────────────
 
@@ -50,6 +56,10 @@ const INTENT_PATTERNS = {
     /attendance status|today attendance|varugai nilai|indru varugai|innikku varugai/i,
     /vandhenaa|vanthenaa|check attendance|my attendance/i,
   ],
+  ATTENDANCE_CORRECTION: [
+    /attendance correction|missed check.?out|correction request|வருகை திருத்தம்|திருத்தம் செய்|வெளியேற மறந்தேன்/i,
+    /forgot check.?out|checkout மறந்துட்டேன்|thirutham/i,
+  ],
   ATTENDANCE_SUBMIT: [
     /வருகை|ஹாஜர்|கோட்|குறியீடு|இன்று வந்தேன்|வேலைக்கு வந்தேன்|வருகை பதிவு|வந்துட்டேன்|வந்தேன்/i,
     /attendance|varugai|varikai|varukai|varukaai|varugaai/i,
@@ -75,6 +85,9 @@ const INTENT_PATTERNS = {
     /quality|qc|inspection|approve|reject|tharam|aayvu|aangikaram/i,
     /batch status|quality check|tharama irukka|tharama paaru/i,
   ],
+  TASK_UPDATE: [
+    /update task|task update|complete task|start task|பணி நிலை மாற்று|பணி முடிந்தது|பணி தொடங்கு/i,
+  ],
   PRODUCTION_STATUS: [
     /வேலை|பணி|என்ன வேலை|என் வேலை|வேலை என்ன|வேலை பார்|எவ்வளவு வேலை/i,
     /production|batch|task|assignment|work|my work|what work/i,
@@ -87,6 +100,10 @@ const INTENT_PATTERNS = {
     /panniten|pannittaen|items done|pieces done|work done|velai mudichen/i,
     /(\d+)\s*(பொருட்கள்|items|pieces|units|பீஸ்|nos)/i,
     /எத்தனை முடிச்சேன்|எத்தனை பண்ணினேன்|progress சொல்|முன்னேற்றம்/i,
+  ],
+  MATERIAL_REQUEST: [
+    /பொருள் கோரிக்கை|பொருட்கள் ஆர்டர்|purchase order|material request|order stock|reorder stock|procurement request/i,
+    /porul korikkai|porul order|stock order|po create|create po|create purchase order/i,
   ],
   INVENTORY_CHECK: [
     /பொருட்கள்|மூலப்பொருள்|கையிருப்பு|ஸ்டாக்|பொருள் இருக்கா/i,
@@ -381,8 +398,15 @@ async function handlePaymentCheck(user) {
   const totalPaid = paid.reduce((s, p) => s + (p.netAmount || 0), 0);
   const totalPending = pending.reduce((s, p) => s + (p.netAmount || 0), 0);
 
+  const now = new Date();
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const monthlyPaid = paid
+    .filter((p) => new Date(p.createdAt) >= monthStart)
+    .reduce((s, p) => s + (p.netAmount || 0), 0);
+
   let msg = '';
   if (totalPaid > 0) msg += `உங்களுக்கு ₹${totalPaid.toFixed(2)} செலுத்தப்பட்டுள்ளது. `;
+  if (monthlyPaid > 0) msg += `இந்த மாதம் ₹${monthlyPaid.toFixed(2)} பெறப்பட்டது. `;
   if (totalPending > 0) msg += `₹${totalPending.toFixed(2)} நிலுவையில் உள்ளது. `;
   if (!msg) msg = `உங்களுக்கு ${payments.length} கட்டண பதிவுகள் உள்ளன.`;
 
@@ -553,6 +577,98 @@ async function handleInventoryCheck(user) {
   return { response: msg };
 }
 
+async function handleMaterialRequest(state, text, user) {
+  const PO_ROLES = ['SUPER_ADMIN', 'CLUSTER_MANAGER'];
+  if (!PO_ROLES.includes(user.role)) {
+    return {
+      response: 'பொருள் கோரிக்கை உருவாக்க மேலாளர் அனுமதி தேவை. உங்கள் கிளஸ்டர் மேலாளரைத் தொடர்பு கொள்ளவும்.',
+      state: { ...state, status: 'IDLE', intent: null, collected: {} },
+    };
+  }
+
+  if (state.status === 'IDENTIFYING_INTENT') {
+    const { suggestions } = await getProcurementSuggestions({ limit: 5 }, user);
+    if (!suggestions || !suggestions.length) {
+      return {
+        response: 'தற்போது குறைந்த கையிருப்பு உள்ள பொருட்கள் எதுவும் இல்லை.',
+        state: { ...state, status: 'IDLE', intent: null, collected: {} },
+      };
+    }
+
+    const supplierQuery = { isActive: true };
+    if (user.role === 'CLUSTER_MANAGER' && user.cluster) {
+      supplierQuery.cluster = user.cluster;
+    }
+    const supplier = await Supplier.findOne(supplierQuery).sort({ createdAt: 1 }).lean();
+    if (!supplier) {
+      return {
+        response: 'பொருள் கோரிக்கை உருவாக்க செயலில் உள்ள சப்ளையர் இல்லை.',
+        state: { ...state, status: 'IDLE', intent: null, collected: {} },
+      };
+    }
+
+    const top = suggestions[0];
+    const rawMaterialId = top.rawMaterial?._id?.toString() || top.rawMaterial?.toString();
+    const rawMaterialName = top.rawMaterial?.name || 'மூலப்பொருள்';
+    const clusterId = top.cluster?._id?.toString() || top.cluster?.toString() || supplier.cluster?.toString();
+    const quantity = top.suggestedOrderQuantity || 10;
+
+    return {
+      response: `${rawMaterialName} ${quantity} அலகுகள் (${supplier.supplierName}) Purchase Order வரைவு உருவாக்கட்டுமா? (ஆம் / இல்லை)`,
+      state: {
+        ...state,
+        status: 'WAITING_FOR_CONFIRMATION',
+        intent: 'MATERIAL_REQUEST',
+        collected: {
+          rawMaterialId,
+          rawMaterialName,
+          quantity,
+          supplierId: supplier._id.toString(),
+          supplierName: supplier.supplierName,
+          clusterId,
+        },
+      },
+    };
+  }
+
+  if (state.status === 'WAITING_FOR_CONFIRMATION') {
+    const subIntent = detectIntent(text);
+    if (subIntent === 'CONFIRM_YES') {
+      const { rawMaterialId, rawMaterialName, quantity, supplierId, clusterId } = state.collected || {};
+      const po = await createPurchaseOrder(
+        {
+          supplier: supplierId,
+          cluster: clusterId,
+          items: [{ rawMaterial: rawMaterialId, quantity, unitPrice: 100, taxPercentage: 0 }],
+          notes: 'Created via Tamil Voice Assistant',
+        },
+        user
+      );
+      return {
+        response: `${rawMaterialName} (${quantity}) பொருள் கோரிக்கை ${po.purchaseOrderNumber} வெற்றிகரமாக உருவாக்கப்பட்டது.`,
+        state: { status: 'IDLE', intent: null, collected: {} },
+        actionTaken: 'MATERIAL_REQUEST_CREATED',
+      };
+    }
+    if (subIntent === 'CONFIRM_NO') {
+      return {
+        response: T.CANCELLED,
+        state: { status: 'IDLE', intent: null, collected: {} },
+      };
+    }
+    const { rawMaterialName, quantity, supplierName } = state.collected || {};
+    return {
+      response: `${rawMaterialName} ${quantity} அலகுகள் (${supplierName}) Purchase Order உருவாக்கட்டுமா? ஆம் அல்லது இல்லை சொல்லுங்கள்.`,
+      state,
+    };
+  }
+
+  return {
+    response: T.UNKNOWN,
+    state: { status: 'IDLE', intent: null, collected: {} },
+  };
+}
+
 async function handleQCStatus(user) {
   const QC_ROLES = ['SUPER_ADMIN', 'CLUSTER_MANAGER', 'QUALITY_INSPECTOR', 'FINANCE_MANAGER'];
   if (!QC_ROLES.includes(user.role)) {
@@ -671,11 +787,23 @@ async function handleQCInspect(state, text, user) {
         };
       }
       return {
-        response: `${state.collected.batchNumber}: ஏற்கப்பட்டது ${accepted}, நிராகப்பட்டது ${qty}. பதிவு செய்யட்டுமா?`,
+        response: `${state.collected.batchNumber}: ஏற்கப்பட்டது ${accepted}, நிராகப்பட்டது ${qty}. ஆய்வு குறிப்பு (notes) சொல்லுங்கள் அல்லது "skip" என்று சொல்லுங்கள்.`,
+        state: {
+          ...state,
+          collected: { ...state.collected, step: 'NOTES', rejectedQuantity: qty },
+        },
+      };
+    }
+
+    if (step === 'NOTES') {
+      const skip = /^(skip|இல்லை|no|illai|none|வேண்டாம்)$/i.test(text.trim());
+      const remarks = skip ? 'Voice assistant QC entry' : text.trim().slice(0, 300);
+      return {
+        response: `${state.collected.batchNumber}: ஏற்கப்பட்டது ${state.collected.acceptedQuantity}, நிராகப்பட்டது ${state.collected.rejectedQuantity}. பதிவு செய்யட்டுமா?`,
         state: {
           ...state,
           status: 'WAITING_FOR_CONFIRMATION',
-          collected: { ...state.collected, rejectedQuantity: qty },
+          collected: { ...state.collected, remarks },
         },
       };
     }
@@ -714,7 +842,7 @@ async function handleQCInspect(state, text, user) {
           acceptedQuantity: accepted,
           rejectedQuantity: rejected,
           decision,
-          remarks: 'Voice assistant QC entry',
+          remarks: state.collected.remarks || 'Voice assistant QC entry',
         },
         user
       );
@@ -723,6 +851,252 @@ async function handleQCInspect(state, text, user) {
         response: `${state.collected.batchNumber} தொகுதிக்கான QC ஆய்வு வெற்றிகரமாக பதிவு செய்யப்பட்டது (${decision}).`,
         state: { ...state, status: 'SUCCESS', intent: null },
         actionTaken: 'QC_INSPECTION_RECORDED',
+      };
+    } catch {
+      return {
+        response: T.ERROR,
+        state: { ...state, status: 'FAILED', intent: null },
+      };
+    }
+  }
+
+  return { response: T.UNKNOWN, state: { ...state, status: 'IDLE' } };
+}
+
+function parseTimeForDate(text, attendanceDate) {
+  const m = text.trim().match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+  if (!m) return null;
+  let hours = parseInt(m[1], 10);
+  const mins = m[2] ? parseInt(m[2], 10) : 0;
+  const meridiem = m[3]?.toLowerCase();
+  if (meridiem === 'pm' && hours < 12) hours += 12;
+  if (meridiem === 'am' && hours === 12) hours = 0;
+  if (hours < 0 || hours > 23 || mins < 0 || mins > 59) return null;
+
+  const hh = String(hours).padStart(2, '0');
+  const mm = String(mins).padStart(2, '0');
+  return new Date(`${attendanceDate}T${hh}:${mm}:00+05:30`);
+}
+
+async function handleAttendanceCorrection(state, text, user) {
+  if (user.role !== 'ARTISAN') {
+    return { response: T.NOT_ARTISAN, state: { ...state, status: 'IDLE', intent: null } };
+  }
+
+  const artisan = await Artisan.findOne({ user: user._id }).select('_id').lean();
+  if (!artisan) {
+    return { response: T.NOT_ARTISAN, state: { ...state, status: 'IDLE', intent: null } };
+  }
+
+  if (state.status === 'IDENTIFYING_INTENT') {
+    const openAtt = await ArtisanAttendance.findOne({
+      artisan: artisan._id,
+      checkInTime: { $ne: null },
+      checkOutTime: null,
+    })
+      .sort({ checkInTime: -1 })
+      .lean();
+
+    if (!openAtt) {
+      return {
+        response: 'திருத்தம் செய்ய வேண்டிய திறந்த வருகை பதிவு (missed check-out) இல்லை.',
+        state: { ...state, status: 'IDLE', intent: null },
+      };
+    }
+
+    return {
+      response: `${openAtt.attendanceDate} அன்றைய வெளியேறும் நேரத்தை (உதாரணம்: 18:00 அல்லது 6 pm) சொல்லுங்கள்.`,
+      state: {
+        ...state,
+        status: 'COLLECTING_INFORMATION',
+        collected: {
+          step: 'CHECKOUT_TIME',
+          attendanceId: openAtt._id.toString(),
+          attendanceDate: openAtt.attendanceDate,
+        },
+      },
+    };
+  }
+
+  if (state.status === 'COLLECTING_INFORMATION') {
+    const { step } = state.collected || {};
+
+    if (step === 'CHECKOUT_TIME') {
+      const parsed = parseTimeForDate(text, state.collected.attendanceDate);
+      if (!parsed || Number.isNaN(parsed.getTime())) {
+        return {
+          response: 'நேரம் புரியவில்லை. உதாரணம்: 18:00 அல்லது 6 pm என்று சொல்லுங்கள்.',
+          state,
+        };
+      }
+      return {
+        response: 'வருகை திருத்தத்திற்கான காரணத்தை (குறைந்தது 5 எழுத்துக்கள்) சொல்லுங்கள்.',
+        state: {
+          ...state,
+          collected: {
+            ...state.collected,
+            step: 'REASON',
+            requestedCheckOutTime: parsed.toISOString(),
+            displayTime: text.trim(),
+          },
+        },
+      };
+    }
+
+    if (step === 'REASON') {
+      const reason = text.trim();
+      if (reason.length < 5) {
+        return {
+          response: 'காரணம் குறைந்தது 5 எழுத்துக்கள் இருக்க வேண்டும். மீண்டும் சொல்லுங்கள்.',
+          state,
+        };
+      }
+      return {
+        response: `${state.collected.attendanceDate} அன்று ${state.collected.displayTime} வெளியேறும் நேரமாக திருத்த கோரிக்கை அனுப்பவா?`,
+        state: {
+          ...state,
+          status: 'WAITING_FOR_CONFIRMATION',
+          collected: { ...state.collected, reason },
+        },
+      };
+    }
+  }
+
+  if (state.status === 'WAITING_FOR_CONFIRMATION') {
+    const confirmIntent = detectIntent(text);
+    if (confirmIntent === 'CONFIRM_NO') {
+      return {
+        response: `${state.collected.attendanceDate} அன்றைய வெளியேறும் நேரத்தை மீண்டும் சொல்லுங்கள்.`,
+        state: {
+          ...state,
+          status: 'COLLECTING_INFORMATION',
+          collected: {
+            step: 'CHECKOUT_TIME',
+            attendanceId: state.collected.attendanceId,
+            attendanceDate: state.collected.attendanceDate,
+          },
+        },
+      };
+    }
+    if (confirmIntent !== 'CONFIRM_YES') {
+      return {
+        response: `${state.collected.attendanceDate} திருத்த கோரிக்கையை அனுப்பவா? ஆம் அல்லது இல்லை என்று சொல்லுங்கள்.`,
+        state,
+      };
+    }
+
+    try {
+      await submitCorrection(
+        {
+          attendanceId: state.collected.attendanceId,
+          requestType: 'MISSED_CHECK_OUT',
+          requestedCheckOutTime: state.collected.requestedCheckOutTime,
+          reason: state.collected.reason,
+        },
+        user
+      );
+      return {
+        response: 'உங்கள் வருகை திருத்த கோரிக்கை வெற்றிகரமாக அனுப்பப்பட்டது.',
+        state: { ...state, status: 'SUCCESS', intent: null },
+        actionTaken: 'CORRECTION_SUBMITTED',
+      };
+    } catch (err) {
+      return {
+        response: err.statusCode === 400 ? err.message : T.ERROR,
+        state: { ...state, status: 'FAILED', intent: null },
+      };
+    }
+  }
+
+  return { response: T.UNKNOWN, state: { ...state, status: 'IDLE' } };
+}
+
+async function handleTaskUpdate(state, text, user) {
+  if (user.role !== 'ARTISAN') {
+    return { response: T.NOT_ARTISAN, state: { ...state, status: 'IDLE', intent: null } };
+  }
+
+  if (state.status === 'IDENTIFYING_INTENT') {
+    const { tasks } = await listProductionTasks({ limit: 10 }, user);
+    const active = tasks.filter((t) => ['ASSIGNED', 'IN_PROGRESS'].includes(t.status));
+
+    if (!active.length) {
+      return {
+        response: 'தற்போது புதுப்பிக்க கூடிய பணிகள் இல்லை.',
+        state: { ...state, status: 'IDLE', intent: null },
+      };
+    }
+
+    if (active.length > 1) {
+      const list = active.map((t, i) => `${i + 1}. ${t.taskName || t.taskNumber}`).join(', ');
+      return {
+        response: `உங்களுக்கு ${active.length} பணிகள் உள்ளன: ${list}. எந்த பணியை புதுப்பிக்க வேண்டும்? எண் சொல்லுங்கள்.`,
+        state: {
+          ...state,
+          status: 'COLLECTING_INFORMATION',
+          collected: {
+            step: 'CHOOSE_TASK',
+            tasks: active.map((t) => ({
+              taskId: t._id.toString(),
+              name: t.taskName || t.taskNumber,
+              nextStatus: t.status === 'ASSIGNED' ? 'IN_PROGRESS' : 'COMPLETED',
+            })),
+          },
+        },
+      };
+    }
+
+    const t = active[0];
+    const nextStatus = t.status === 'ASSIGNED' ? 'IN_PROGRESS' : 'COMPLETED';
+    const name = t.taskName || t.taskNumber;
+    return {
+      response: `${name} பணியை ${nextStatus} நிலைக்கு மாற்றவா?`,
+      state: {
+        ...state,
+        status: 'WAITING_FOR_CONFIRMATION',
+        collected: { taskId: t._id.toString(), name, nextStatus },
+      },
+    };
+  }
+
+  if (state.status === 'COLLECTING_INFORMATION' && state.collected?.step === 'CHOOSE_TASK') {
+    const tasks = state.collected.tasks || [];
+    const choice = extractQuantity(text);
+    if (!choice || choice < 1 || choice > tasks.length) {
+      return { response: `1 முதல் ${tasks.length} வரை எண் சொல்லுங்கள்.`, state };
+    }
+    const chosen = tasks[choice - 1];
+    return {
+      response: `${chosen.name} பணியை ${chosen.nextStatus} நிலைக்கு மாற்றவா?`,
+      state: {
+        ...state,
+        status: 'WAITING_FOR_CONFIRMATION',
+        collected: chosen,
+      },
+    };
+  }
+
+  if (state.status === 'WAITING_FOR_CONFIRMATION') {
+    const confirmIntent = detectIntent(text);
+    if (confirmIntent === 'CONFIRM_NO') {
+      return {
+        response: T.CANCELLED,
+        state: { ...state, status: 'IDLE', intent: null },
+      };
+    }
+    if (confirmIntent !== 'CONFIRM_YES') {
+      return {
+        response: `${state.collected.name} பணியை ${state.collected.nextStatus} நிலைக்கு மாற்றவா? ஆம் அல்லது இல்லை என்று சொல்லுங்கள்.`,
+        state,
+      };
+    }
+
+    try {
+      await updateProductionTaskStatus(state.collected.taskId, state.collected.nextStatus, user);
+      return {
+        response: `${state.collected.name} பணி ${state.collected.nextStatus} நிலைக்கு மாற்றப்பட்டது.`,
+        state: { ...state, status: 'SUCCESS', intent: null },
+        actionTaken: 'TASK_UPDATED',
       };
     } catch {
       return {
@@ -767,7 +1141,12 @@ export async function processVoiceMessage({ text, conversationState, language = 
   try {
     let result;
 
-    if (intent === 'ATTENDANCE_SUBMIT') {
+    if (intent === 'ATTENDANCE_CORRECTION') {
+      const newState = state.status === 'IDLE'
+        ? { ...state, status: 'IDENTIFYING_INTENT', intent }
+        : { ...state, intent };
+      result = await handleAttendanceCorrection(newState, trimmed, user);
+    } else if (intent === 'ATTENDANCE_SUBMIT') {
       const newState = state.status === 'IDLE'
         ? { ...state, status: 'IDENTIFYING_INTENT', intent }
         : state;
@@ -805,6 +1184,11 @@ export async function processVoiceMessage({ text, conversationState, language = 
     } else if (intent === 'QC_STATUS') {
       const r = await handleQCStatus(user);
       result = { response: r.response, state: { ...state, status: 'IDLE', intent: null } };
+    } else if (intent === 'TASK_UPDATE') {
+      const newState = state.status === 'IDLE'
+        ? { ...state, status: 'IDENTIFYING_INTENT', intent }
+        : { ...state, intent };
+      result = await handleTaskUpdate(newState, trimmed, user);
     } else if (intent === 'PRODUCTION_STATUS') {
       result = await handleProductionStatus({ ...state, status: 'IDENTIFYING_INTENT', intent }, trimmed, user);
     } else if (intent === 'PRODUCTION_PROGRESS') {
@@ -812,6 +1196,11 @@ export async function processVoiceMessage({ text, conversationState, language = 
         ? { ...state, status: 'IDENTIFYING_INTENT', intent }
         : { ...state, intent };
       result = await handleProductionProgress(newState, trimmed, user);
+    } else if (intent === 'MATERIAL_REQUEST') {
+      const newState = state.status === 'IDLE'
+        ? { ...state, status: 'IDENTIFYING_INTENT', intent }
+        : { ...state, intent };
+      result = await handleMaterialRequest(newState, trimmed, user);
     } else if (intent === 'INVENTORY_CHECK') {
       const r = await handleInventoryCheck(user);
       result = { response: r.response, state: { ...state, status: 'IDLE', intent: null } };
@@ -819,10 +1208,16 @@ export async function processVoiceMessage({ text, conversationState, language = 
       // Mid-conversation: route back to active intent handler
       if (state.intent === 'ATTENDANCE_SUBMIT') {
         result = await handleAttendanceSubmit(state, trimmed, user);
+      } else if (state.intent === 'ATTENDANCE_CORRECTION') {
+        result = await handleAttendanceCorrection(state, trimmed, user);
+      } else if (state.intent === 'TASK_UPDATE') {
+        result = await handleTaskUpdate(state, trimmed, user);
       } else if (state.intent === 'PRODUCTION_PROGRESS') {
         result = await handleProductionProgress(state, trimmed, user);
       } else if (state.intent === 'QC_INSPECT') {
         result = await handleQCInspect(state, trimmed, user);
+      } else if (state.intent === 'MATERIAL_REQUEST') {
+        result = await handleMaterialRequest(state, trimmed, user);
       } else {
         result = { response: T.UNKNOWN, state: { ...state, status: 'IDLE', intent: null } };
       }
@@ -845,27 +1240,47 @@ export async function processVoiceMessage({ text, conversationState, language = 
   }
 }
 
-// ─── TTS: Google Cloud TTS proxy ─────────────────────────────────────────────
+// ─── TTS: Google Cloud TTS + Free Edge Neural TTS fallback ───────────────────
 
 export async function synthesizeSpeech(text, language = 'ta-IN') {
   const apiKey = process.env.GOOGLE_TTS_API_KEY;
-  if (!apiKey) {
-    // Return null — frontend will use Web Speech API fallback
-    return null;
+  if (apiKey) {
+    try {
+      const body = {
+        input: { text },
+        voice: { languageCode: language, ssmlGender: 'FEMALE' },
+        audioConfig: { audioEncoding: 'MP3', speakingRate: 0.9, pitch: 0 },
+      };
+
+      const res = await fetch(
+        `https://texttospeech.googleapis.com/v1/text:synthesize?key=${apiKey}`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      );
+
+      if (res.ok) {
+        const data = await res.json();
+        if (data.audioContent) return data.audioContent;
+      }
+    } catch {
+      // Fall through to free Edge Neural TTS
+    }
   }
 
-  const body = {
-    input: { text },
-    voice: { languageCode: language, ssmlGender: 'FEMALE' },
-    audioConfig: { audioEncoding: 'MP3', speakingRate: 0.9, pitch: 0 },
-  };
-
-  const res = await fetch(
-    `https://texttospeech.googleapis.com/v1/text:synthesize?key=${apiKey}`,
-    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
-  );
-
-  if (!res.ok) return null;
-  const data = await res.json();
-  return data.audioContent || null; // base64 MP3
+  // Free, zero-API-key neural TTS via Microsoft Edge Read Aloud
+  try {
+    const isTamil = language.startsWith('ta');
+    const voice = isTamil ? 'ta-IN-PallaviNeural' : 'en-IN-NeerjaNeural';
+    const tts = new MsEdgeTTS();
+    await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+    const { audioStream } = tts.toStream(text, { rate: '-8%' });
+    const chunks = [];
+    for await (const chunk of audioStream) {
+      chunks.push(chunk);
+    }
+    const buf = Buffer.concat(chunks);
+    return buf.length > 0 ? buf.toString('base64') : null;
+  } catch {
+    // Offline or blocked — frontend will use ResponsiveVoice / Web Speech API fallback
+    return null;
+  }
 }

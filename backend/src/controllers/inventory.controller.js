@@ -7,6 +7,7 @@ import {
   getInventoryByCluster,
   getInventoryById,
   getLowStockAlerts,
+  getProcurementSuggestions,
   listInventory,
   listInventoryMovements,
   listOrderReservations,
@@ -45,6 +46,11 @@ export async function getClusterInventorySummaryHandler(req, res) {
 
 export async function getLowStockAlertsHandler(req, res) {
   const result = await getLowStockAlerts(req.query, req.user);
+  res.status(200).json({ success: true, data: result });
+}
+
+export async function getProcurementSuggestionsHandler(req, res) {
+  const result = await getProcurementSuggestions(req.query, req.user);
   res.status(200).json({ success: true, data: result });
 }
 

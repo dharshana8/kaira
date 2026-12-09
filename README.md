@@ -34,7 +34,7 @@ kaira/
         ├── api/client.js      # Axios instance with Bearer token & 401 expiry event
         ├── context/           # AuthContext (JWT session + Google OAuth PKCE/code flow)
         ├── components/        # DashboardLayout & AppSidebarNav (collapsible cluster rail)
-        └── pages/             # Login, GoogleCallback, Overview, ModuleView
+        └── pages/             # Login, GoogleCallback, Overview, Orders, Production, Inventory, Procurement, Artisans, Attendance, QC, Payments
 ```
 
 ---
@@ -127,13 +127,13 @@ The React + Vite frontend implements the **authentication flow**, **Mosaic Lite-
 
 ---
 
-## 3. Pending / Upcoming Work
+## 3. Implemented Additional Modules & Status
 
-- **Backend Future Milestones**:
-  - **Milestone 9**: Artisan piece-rate / attendance-linked wage calculation & payout ledgers (`/api/payments`).
-  - **Milestone 10**: Quality Control inspections, `QC_APPROVED` / `REWORK_REQUIRED` batch/plan transitions (`/api/quality-control`).
-- **Known M8 Phase 2 Test Failures (from `origin/main` `edd348d`)**:
-  - 3 tests in `backend/tests/attendancePhase2.test.js` currently fail (`enforces conflictResolution immutability...`, `handles simultaneous reconcile requests...`, and `handles expired lock takeover...`).
+- **Milestone 9 (`/api/payments`)**: Artisan piece-rate / attendance-linked wage calculation, approvals, and payout ledgers are implemented and mounted in `backend/src/app.js`.
+- **Milestone 10 (`/api/quality-control`, `/api/delivery-eligibility`)**: Quality Control inspections, `QC_APPROVED` / `REWORK_REQUIRED` transitions, and delivery eligibility checks are implemented and mounted in `backend/src/app.js`.
+- **Tamil/English Voice Assistant (`/api/voice`)**: Stateless multi-turn assistant supporting attendance check-in/out/breaks/corrections, production progress/tasks, payment summaries, QC status/inspections, inventory checks, and low-stock material requests (draft Purchase Orders).
+- **Procurement Suggestions (`/api/inventory/procurement-suggestions`)**: Auto-calculated reorder suggestions for low-stock materials, wired into `ProcurementPage.jsx`.
+- **M8 Phase 2 Test Suite (`backend/tests/attendancePhase2.test.js`)**: All 11 tests pass against local MongoDB.
 
 ---
 

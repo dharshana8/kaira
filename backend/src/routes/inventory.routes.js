@@ -8,6 +8,7 @@ import {
   getInventoryByClusterHandler,
   getInventoryByIdHandler,
   getLowStockAlertsHandler,
+  getProcurementSuggestionsHandler,
   listInventoryHandler,
   listInventoryMovementsHandler,
   listOrderReservationsHandler,
@@ -23,6 +24,7 @@ router.use(authenticate);
 // Static & alert routes before parameterized /:id
 router.get('/low-stock', getLowStockAlertsHandler);
 router.get('/alerts/low-stock', getLowStockAlertsHandler);
+router.get('/procurement-suggestions', getProcurementSuggestionsHandler);
 router.get('/movements', listInventoryMovementsHandler);
 
 router.get('/cluster/:clusterId', getInventoryByClusterHandler);

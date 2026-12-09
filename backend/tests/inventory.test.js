@@ -566,4 +566,27 @@ describe('Inventory, Movement Ledger, Reservations & Material Check', () => {
     });
     assert.equal(protRes.status, 403);
   });
+
+  it('41. returns procurement suggestions for low-stock items and enforces cluster isolation', async () => {
+    const sugAdminRes = await fetch(`${baseUrl}/api/inventory/procurement-suggestions`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(sugAdminRes.status, 200);
+    const sugAdminJson = await sugAdminRes.json();
+    assert.equal(sugAdminJson.success, true);
+    assert.ok(Array.isArray(sugAdminJson.data.suggestions));
+
+    // Cluster Manager A only sees clusterA suggestions
+    const sugMgrRes = await fetch(`${baseUrl}/api/inventory/procurement-suggestions`, {
+      headers: { Authorization: `Bearer ${managerAToken}` },
+    });
+    assert.equal(sugMgrRes.status, 200);
+    const sugMgrJson = await sugMgrRes.json();
+    for (const s of sugMgrJson.data.suggestions) {
+      const cId = typeof s.cluster === 'object' ? s.cluster._id : s.cluster;
+      assert.equal(cId.toString(), clusterA._id.toString());
+      assert.ok(s.suggestedOrderQuantity >= 1);
+      assert.ok(['CRITICAL', 'HIGH'].includes(s.urgency));
+    }
+  });
 });

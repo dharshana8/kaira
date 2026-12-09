@@ -28,6 +28,7 @@ export default function ProcurementPage() {
   const [suppliers, setSuppliers] = useState([])
   const [clusters, setClusters] = useState([])
   const [rawMaterials, setRawMaterials] = useState([])
+  const [suggestions, setSuggestions] = useState([])
   const [statusFilter, setStatusFilter] = useState('')
   const [page, setPage] = useState(1)
   const [pagination, setPagination] = useState(null)
@@ -89,10 +90,12 @@ export default function ProcurementPage() {
       api.get('/suppliers', { params: { limit: 100, isActive: true } }).catch(() => null),
       api.get('/clusters', { params: { limit: 50, isActive: true } }).catch(() => null),
       api.get('/raw-materials', { params: { limit: 100 } }).catch(() => null),
-    ]).then(([sRes, cRes, rmRes]) => {
+      api.get('/inventory/procurement-suggestions', { params: { limit: 10 } }).catch(() => null),
+    ]).then(([sRes, cRes, rmRes, sugRes]) => {
       if (sRes) setSuppliers(sRes.data?.data?.suppliers || [])
       if (cRes) setClusters(cRes.data?.data?.clusters || [])
       if (rmRes) setRawMaterials(rmRes.data?.data?.rawMaterials || [])
+      if (sugRes) setSuggestions(sugRes.data?.data?.suggestions || [])
     })
   }, [canManage])
 
@@ -300,7 +303,66 @@ export default function ProcurementPage() {
       </div>
 
       {tab === 'pos' && (
-        <div className="kt-toolbar">
+        <>
+          {canManage && suggestions.length > 0 && (
+            <div className="kt-card" style={{ marginBottom: 16, padding: 14 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <strong>Low-Stock Procurement Suggestions ({suggestions.length})</strong>
+                <span style={{ fontSize: 12, opacity: 0.75 }}>Auto-calculated from reorder levels</span>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                {suggestions.map((sug) => (
+                  <div
+                    key={sug.inventoryId}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 10,
+                      padding: '8px 12px',
+                      border: '1px solid var(--kt-border, #e5e7eb)',
+                      borderRadius: 8,
+                      background: 'var(--kt-surface-alt, #f9fafb)',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 13 }}>
+                        {sug.rawMaterial?.name || 'Raw Material'}{' '}
+                        <StatusBadge value={sug.urgency} />
+                      </div>
+                      <div style={{ fontSize: 12, opacity: 0.8 }}>
+                        Avail: {sug.availableQuantity} · Reorder: {sug.reorderLevel} · Suggest: {sug.suggestedOrderQuantity}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="kt-btn kt-btn-sm kt-btn-secondary"
+                      onClick={() => {
+                        setPoForm({
+                          supplier: suppliers[0]?._id || '',
+                          cluster: sug.cluster?._id || sug.cluster || clusters[0]?._id || '',
+                          expectedDeliveryDate: '',
+                          notes: `Auto-suggested for ${sug.rawMaterial?.name || 'low stock'}`,
+                          items: [
+                            {
+                              rawMaterial: sug.rawMaterial?._id || sug.rawMaterial || '',
+                              quantity: sug.suggestedOrderQuantity || 10,
+                              unitPrice: 100,
+                              taxPercentage: 0,
+                            },
+                          ],
+                        })
+                        setPoModal(true)
+                      }}
+                    >
+                      + Draft PO
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="kt-toolbar">
           <select
             className="kt-select"
             value={statusFilter}
@@ -317,6 +379,7 @@ export default function ProcurementPage() {
             ))}
           </select>
         </div>
+        </>
       )}
 
       {loading ? (

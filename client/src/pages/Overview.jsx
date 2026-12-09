@@ -22,6 +22,8 @@ export default function Overview() {
     myAttendance: [],
     pendingCorrections: 0,
     pendingPOs: 0,
+    delayedBatches: 0,
+    pendingPayments: 0,
   })
 
   useEffect(() => {
@@ -41,6 +43,8 @@ export default function Overview() {
         myAttendance: [],
         pendingCorrections: 0,
         pendingPOs: 0,
+        delayedBatches: 0,
+        pendingPayments: 0,
       }
 
       const clusterParam =
@@ -144,6 +148,31 @@ export default function Overview() {
                 next.pendingCorrections = data?.data?.pagination?.total ?? 0
               })
               .catch(() => {}),
+
+            api
+              .get('/payments/summary', {
+                params: clusterParam ? { cluster: clusterParam } : {},
+              })
+              .then(({ data }) => {
+                next.pendingPayments = data?.data?.pending ?? 0
+              })
+              .catch(() => {}),
+
+            api
+              .get('/production/batches', {
+                params: { limit: 50, ...(clusterParam ? { cluster: clusterParam } : {}) },
+              })
+              .then(({ data }) => {
+                const batches = data?.data?.batches || []
+                const nowMs = Date.now()
+                next.delayedBatches = batches.filter(
+                  (b) =>
+                    ['PLANNED', 'READY', 'IN_PROGRESS', 'ON_HOLD'].includes(b.status) &&
+                    b.scheduledEndDate &&
+                    new Date(b.scheduledEndDate).getTime() < nowMs
+                ).length
+              })
+              .catch(() => {}),
           ]
 
       await Promise.all(calls)
@@ -199,27 +228,27 @@ export default function Overview() {
         {isArtisan ? (
           <>
             <article className="kt-ov-stat">
-              <span>TODAY&apos;S SHIFT</span>
+              <span>TODAY&apos;S SHIFT · இன்றைய வருகை</span>
               <b>{loading ? '—' : latestShift?.status?.replaceAll('_', ' ') || 'NOT STARTED'}</b>
               <small>{latestShift?.attendanceDate || 'Check in from Attendance'}</small>
             </article>
             <article className="kt-ov-stat">
-              <span>MY ASSIGNMENTS</span>
+              <span>MY ASSIGNMENTS · என் வேலை</span>
               <b>{loading ? '—' : metrics.activeBatches}</b>
               <small>Production batch allocations</small>
             </article>
             <article className="kt-ov-stat">
-              <span>RECENT SHIFTS</span>
+              <span>RECENT SHIFTS · வருகை பதிவு</span>
               <b>{loading ? '—' : metrics.myAttendance.length}</b>
               <small>Attendance logs recorded</small>
             </article>
             <article className="kt-ov-stat">
-              <span>LOW STOCK ALERTS</span>
+              <span>LOW STOCK ALERTS · குறைந்த பொருள்</span>
               <b>{loading ? '—' : metrics.lowStockItems}</b>
               <small>Cluster materials below reorder</small>
             </article>
             <article className="kt-ov-stat">
-              <span>PENDING CORRECTIONS</span>
+              <span>CORRECTIONS · திருத்தங்கள்</span>
               <b>{loading ? '—' : metrics.pendingCorrections}</b>
               <small>Attendance correction requests</small>
             </article>
@@ -315,10 +344,14 @@ export default function Overview() {
           ) : (() => {
             const alerts = []
             const qcPending = metrics.productionSummary?.batchesByStatus?.QC_PENDING ?? 0
+            if (!loading && metrics.delayedBatches > 0)
+              alerts.push({ key: 'delayed', label: 'Delayed production batches past due date', count: metrics.delayedBatches, path: '/production', badge: 'DELAYED' })
             if (!loading && qcPending > 0)
               alerts.push({ key: 'qc', label: 'Batches awaiting QC inspection', count: qcPending, path: '/qc', badge: 'QC QUEUE' })
             if (!loading && metrics.pendingPOs > 0)
               alerts.push({ key: 'po', label: 'Purchase Orders awaiting approval', count: metrics.pendingPOs, path: '/procurement', badge: 'APPROVAL' })
+            if (!loading && metrics.pendingPayments > 0)
+              alerts.push({ key: 'pay', label: 'Artisan payments pending approval', count: metrics.pendingPayments, path: '/payments', badge: 'PAYMENTS' })
             if (!loading && metrics.pendingCorrections > 0)
               alerts.push({ key: 'corr', label: 'Attendance corrections pending review', count: metrics.pendingCorrections, path: '/attendance', badge: 'REVIEW' })
             if (!loading && metrics.lowStockItems > 0)

@@ -184,6 +184,21 @@ describe('Voice Service — Intent Detection', () => {
     assert.equal(detectIntent('ஆய்வு பதிவு'), 'QC_INSPECT');
   });
 
+  it('detects ATTENDANCE_CORRECTION intent', () => {
+    assert.equal(detectIntent('attendance correction'), 'ATTENDANCE_CORRECTION');
+    assert.equal(detectIntent('வருகை திருத்தம்'), 'ATTENDANCE_CORRECTION');
+  });
+
+  it('detects TASK_UPDATE intent', () => {
+    assert.equal(detectIntent('update task'), 'TASK_UPDATE');
+    assert.equal(detectIntent('பணி நிலை மாற்று'), 'TASK_UPDATE');
+  });
+
+  it('detects MATERIAL_REQUEST intent', () => {
+    assert.equal(detectIntent('material request'), 'MATERIAL_REQUEST');
+    assert.equal(detectIntent('பொருள் கோரிக்கை'), 'MATERIAL_REQUEST');
+  });
+
   it('rejects non-ARTISAN for ATTENDANCE_SUBMIT', async () => {
     const result = await processVoiceMessage(
       { text: 'வருகை பதிவு செய்', conversationState: IDLE, language: 'ta' },
@@ -559,7 +574,7 @@ describe('Voice API — HTTP endpoint tests', () => {
     assert.equal({}.polluted, undefined);
   });
 
-  it('TTS endpoint returns null audioContent when GOOGLE_TTS_API_KEY not set', async () => {
+  it('TTS endpoint returns base64 MP3 (Edge Neural TTS) or null when offline without GOOGLE_TTS_API_KEY', async () => {
     const { status, data } = await apiRequest(baseUrl, '/api/voice/tts', {
       method: 'POST',
       token: artisanToken,
@@ -567,7 +582,10 @@ describe('Voice API — HTTP endpoint tests', () => {
     });
     assert.equal(status, 200);
     assert.ok(data.success);
-    assert.equal(data.data.audioContent, null);
+    assert.ok(
+      data.data.audioContent === null ||
+      (typeof data.data.audioContent === 'string' && data.data.audioContent.length > 100)
+    );
   });
 
   it('TTS endpoint rejects empty text', async () => {
@@ -644,6 +662,76 @@ describe('Voice API — HTTP endpoint tests', () => {
     });
     assert.equal(status, 200);
     assert.equal(data.data.intent, 'QC_INSPECT');
+    assert.ok(data.data.response.includes('இல்லை'));
+  });
+
+  it('ATTENDANCE_CORRECTION: multi-turn missed check-out submission succeeds after check-in', async () => {
+    // 1. Check in first
+    await apiRequest(baseUrl, '/api/voice/message', {
+      method: 'POST',
+      token: artisanToken,
+      body: { text: 'check in' },
+    });
+
+    // 2. Start correction flow
+    const step1 = await apiRequest(baseUrl, '/api/voice/message', {
+      method: 'POST',
+      token: artisanToken,
+      body: { text: 'attendance correction' },
+    });
+    assert.equal(step1.status, 200);
+    assert.equal(step1.data.data.intent, 'ATTENDANCE_CORRECTION');
+    assert.equal(step1.data.data.conversationState.status, 'COLLECTING_INFORMATION');
+
+    // 3. Provide checkout time
+    const step2 = await apiRequest(baseUrl, '/api/voice/message', {
+      method: 'POST',
+      token: artisanToken,
+      body: { text: '23:55', conversationState: step1.data.data.conversationState },
+    });
+    assert.equal(step2.status, 200);
+    assert.equal(step2.data.data.conversationState.collected.step, 'REASON');
+
+    // 4. Provide reason
+    const step3 = await apiRequest(baseUrl, '/api/voice/message', {
+      method: 'POST',
+      token: artisanToken,
+      body: { text: 'Forgot to check out before leaving', conversationState: step2.data.data.conversationState },
+    });
+    assert.equal(step3.status, 200);
+    assert.equal(step3.data.data.conversationState.status, 'WAITING_FOR_CONFIRMATION');
+  });
+
+  it('TASK_UPDATE: artisan with no tasks gets empty message', async () => {
+    const { status, data } = await apiRequest(baseUrl, '/api/voice/message', {
+      method: 'POST',
+      token: artisanToken,
+      body: { text: 'update task' },
+    });
+    assert.equal(status, 200);
+    assert.equal(data.data.intent, 'TASK_UPDATE');
+    assert.ok(data.data.response.includes('இல்லை'));
+  });
+
+  it('MATERIAL_REQUEST: artisan is denied permission', async () => {
+    const { status, data } = await apiRequest(baseUrl, '/api/voice/message', {
+      method: 'POST',
+      token: artisanToken,
+      body: { text: 'material request' },
+    });
+    assert.equal(status, 200);
+    assert.equal(data.data.intent, 'MATERIAL_REQUEST');
+    assert.ok(data.data.response.includes('அனுமதி தேவை'));
+  });
+
+  it('MATERIAL_REQUEST: manager with no low stock gets empty message', async () => {
+    const { status, data } = await apiRequest(baseUrl, '/api/voice/message', {
+      method: 'POST',
+      token: managerToken,
+      body: { text: 'பொருள் கோரிக்கை' },
+    });
+    assert.equal(status, 200);
+    assert.equal(data.data.intent, 'MATERIAL_REQUEST');
     assert.ok(data.data.response.includes('இல்லை'));
   });
 });
