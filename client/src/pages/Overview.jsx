@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useOutletContext } from 'react-router-dom'
 import api from '../api/client.js'
+import { AlertBanner, extractErrorMessage } from '../components/ErpUI.jsx'
 import { formatUserRole, useAuth } from '../context/AuthContext.jsx'
 
 export default function Overview() {
@@ -8,13 +9,15 @@ export default function Overview() {
   const { activeWorkspace } = useOutletContext() || {}
   const navigate = useNavigate()
   const isArtisan = user?.role === 'ARTISAN'
+  const isQualityInspector = user?.role === 'QUALITY_INSPECTOR'
 
   const [loading, setLoading] = useState(true)
+  const [dashboardError, setDashboardError] = useState('')
   const [metrics, setMetrics] = useState({
-    totalOrders: 0,
-    activeBatches: 0,
-    totalArtisans: 0,
-    lowStockItems: 0,
+    totalOrders: null,
+    activeBatches: null,
+    totalArtisans: null,
+    lowStockItems: null,
     recentOrders: [],
     lowStockList: [],
     productionSummary: null,
@@ -27,11 +30,12 @@ export default function Overview() {
 
     async function loadOverview() {
       setLoading(true)
+      setDashboardError('')
       const next = {
-        totalOrders: 0,
-        activeBatches: 0,
-        totalArtisans: 0,
-        lowStockItems: 0,
+        totalOrders: null,
+        activeBatches: null,
+        totalArtisans: null,
+        lowStockItems: null,
         recentOrders: [],
         lowStockList: [],
         productionSummary: null,
@@ -44,82 +48,96 @@ export default function Overview() {
           ? activeWorkspace.id
           : undefined
 
-      const calls = isArtisan
-        ? [
-            api
-              .get('/production/assignments', { params: { limit: 5 } })
-              .then(({ data }) => {
-                next.myAssignments = data?.data?.assignments || []
-                next.activeBatches = data?.data?.pagination?.total ?? next.myAssignments.length
-              })
-              .catch(() => {}),
-            api
-              .get('/attendance/my', { params: { limit: 5 } })
-              .then(({ data }) => {
-                next.myAttendance = data?.data?.records || []
-              })
-              .catch(() => {}),
-            api
-              .get('/inventory/low-stock', { params: { limit: 5 } })
-              .then(({ data }) => {
-                const payload = data?.data || {}
-                const items = payload.inventory || payload.items || []
-                next.lowStockItems = payload.pagination?.total ?? items.length
-                next.lowStockList = items
-              })
-              .catch(() => {}),
-          ]
-        : [
-            api
-              .get('/orders', { params: { limit: 5, ...(clusterParam ? { cluster: clusterParam } : {}) } })
-              .then(({ data }) => {
-                const payload = data?.data || {}
-                next.totalOrders = payload.pagination?.total ?? payload.orders?.length ?? 0
-                next.recentOrders = payload.orders || []
-              })
-              .catch(() => {}),
+      const calls = []
+      const errors = []
+      const track = (request, label, apply) => {
+        calls.push(
+          request
+            .then(({ data }) => apply(data?.data || {}))
+            .catch((err) => {
+              errors.push(`${label}: ${extractErrorMessage(err, 'Request failed.')}`)
+            })
+        )
+      }
 
-            api
-              .get('/production/reports/summary', {
-                params: clusterParam ? { cluster: clusterParam } : {},
-              })
-              .then(({ data }) => {
-                const summary = data?.data || null
-                next.productionSummary = summary
-                const batches = summary?.batchesByStatus || summary?.batches || {}
-                next.activeBatches =
-                  (batches.IN_PROGRESS ?? batches.inProgress ?? 0) +
-                  (batches.PLANNED ?? batches.planned ?? 0) +
-                  (batches.READY ?? 0)
-              })
-              .catch(() => {}),
+      if (isArtisan) {
+        track(
+          api.get('/production/assignments', { params: { limit: 5 } }),
+          'Assignments',
+          (payload) => {
+            next.myAssignments = payload.assignments || []
+            next.activeBatches = payload.pagination?.total ?? next.myAssignments.length
+          }
+        )
+        track(
+          api.get('/attendance/my', { params: { limit: 5 } }),
+          'Attendance',
+          (payload) => {
+            next.myAttendance = payload.records || []
+          }
+        )
+      } else {
+        if (['SUPER_ADMIN', 'CLUSTER_MANAGER', 'FINANCE_MANAGER'].includes(user?.role)) {
+          track(
+            api.get('/orders', {
+              params: { limit: 5, ...(clusterParam ? { cluster: clusterParam } : {}) },
+            }),
+            'Orders',
+            (payload) => {
+              next.totalOrders = payload.pagination?.total ?? payload.orders?.length ?? 0
+              next.recentOrders = payload.orders || []
+            }
+          )
+        }
 
-            api
-              .get('/inventory/low-stock', {
-                params: { limit: 5, ...(clusterParam ? { cluster: clusterParam } : {}) },
-              })
-              .then(({ data }) => {
-                const payload = data?.data || {}
-                const items = payload.inventory || payload.items || []
-                next.lowStockItems = payload.pagination?.total ?? payload.total ?? items.length
-                next.lowStockList = items
-              })
-              .catch(() => {}),
+        track(
+          api.get('/production/reports/summary', {
+            params: clusterParam ? { cluster: clusterParam } : {},
+          }),
+          'Production summary',
+          (summary) => {
+            next.productionSummary = summary
+            const batches = summary.batchesByStatus || summary.batches || {}
+            next.activeBatches =
+              (batches.IN_PROGRESS ?? batches.inProgress ?? 0) +
+              (batches.PLANNED ?? batches.planned ?? 0) +
+              (batches.READY ?? 0)
+          }
+        )
 
-            api
-              .get('/artisans', {
-                params: { limit: 1, ...(clusterParam ? { cluster: clusterParam } : {}) },
-              })
-              .then(({ data }) => {
-                const payload = data?.data || {}
-                next.totalArtisans = payload.pagination?.total ?? payload.artisans?.length ?? 0
-              })
-              .catch(() => {}),
-          ]
+        if (['SUPER_ADMIN', 'CLUSTER_MANAGER'].includes(user?.role)) {
+          track(
+            api.get('/artisans', {
+              params: { limit: 1, ...(clusterParam ? { cluster: clusterParam } : {}) },
+            }),
+            'Artisan count',
+            (payload) => {
+              next.totalArtisans = payload.pagination?.total ?? payload.artisans?.length ?? 0
+            }
+          )
+        }
+      }
+
+      track(
+        api.get('/inventory/low-stock', {
+          params: {
+            limit: 5,
+            ...(clusterParam ? { cluster: clusterParam } : {}),
+          },
+        }),
+        'Low-stock items',
+        (payload) => {
+          const items = payload.inventory || payload.items || []
+          next.lowStockItems =
+            payload.pagination?.total ?? payload.total ?? items.length
+          next.lowStockList = items
+        }
+      )
 
       await Promise.all(calls)
       if (!cancelled) {
         setMetrics(next)
+        setDashboardError([...new Set(errors)].join(' '))
         setLoading(false)
       }
     }
@@ -128,7 +146,7 @@ export default function Overview() {
     return () => {
       cancelled = true
     }
-  }, [activeWorkspace?.id, isArtisan])
+  }, [activeWorkspace?.id, isArtisan, user?.role])
 
   const pipelineBars = isArtisan
     ? [
@@ -138,10 +156,10 @@ export default function Overview() {
         { label: 'Active', primary: metrics.myAttendance[0]?.status === 'CHECKED_IN' ? 92 : 32, secondary: 48 },
       ]
     : [
-        { label: 'Orders', primary: Math.min(100, Math.max(12, metrics.totalOrders * 12)), secondary: 28 },
-        { label: 'Batches', primary: Math.min(100, Math.max(12, metrics.activeBatches * 14)), secondary: 42 },
-        { label: 'Artisans', primary: Math.min(100, Math.max(16, metrics.totalArtisans * 8)), secondary: 55 },
-        { label: 'Stock Alerts', primary: Math.min(100, Math.max(10, metrics.lowStockItems * 15)), secondary: 20 },
+        { label: 'Orders', primary: Math.min(100, Math.max(12, (metrics.totalOrders || 0) * 12)), secondary: 28 },
+        { label: 'Batches', primary: Math.min(100, Math.max(12, (metrics.activeBatches || 0) * 14)), secondary: 42 },
+        { label: 'Artisans', primary: Math.min(100, Math.max(16, (metrics.totalArtisans || 0) * 8)), secondary: 55 },
+        { label: 'Stock Alerts', primary: Math.min(100, Math.max(10, (metrics.lowStockItems || 0) * 15)), secondary: 20 },
       ]
 
   const latestShift = metrics.myAttendance[0]
@@ -160,11 +178,21 @@ export default function Overview() {
         <button
           type="button"
           className="kt-ov-btn"
-          onClick={() => navigate(isArtisan ? '/attendance' : '/orders')}
+          onClick={() =>
+            navigate(isArtisan ? '/attendance' : isQualityInspector ? '/quality-control' : '/orders')
+          }
         >
-          {isArtisan ? 'Open Shift Attendance' : `Review Orders · ${metrics.totalOrders}`}
+          {isArtisan
+            ? 'Open Shift Attendance'
+            : isQualityInspector
+              ? 'Review Quality Queue'
+              : `Review Orders · ${metrics.totalOrders ?? '—'}`}
         </button>
       </header>
+
+      {dashboardError && (
+        <AlertBanner tone="error" message={`Some dashboard data could not be loaded. ${dashboardError}`} />
+      )}
 
       <section className="kt-ov-kpis" aria-label="Cluster snapshot">
         {isArtisan ? (
@@ -176,7 +204,7 @@ export default function Overview() {
             </article>
             <article className="kt-ov-stat">
               <span>MY ASSIGNMENTS</span>
-              <b>{loading ? '—' : metrics.activeBatches}</b>
+              <b>{loading ? '—' : metrics.activeBatches ?? '—'}</b>
               <small>Production batch allocations</small>
             </article>
             <article className="kt-ov-stat">
@@ -186,7 +214,7 @@ export default function Overview() {
             </article>
             <article className="kt-ov-stat">
               <span>LOW STOCK ALERTS</span>
-              <b>{loading ? '—' : metrics.lowStockItems}</b>
+              <b>{loading ? '—' : metrics.lowStockItems ?? '—'}</b>
               <small>Cluster materials below reorder</small>
             </article>
           </>
@@ -194,22 +222,22 @@ export default function Overview() {
           <>
             <article className="kt-ov-stat">
               <span>ACTIVE ORDERS</span>
-              <b>{loading ? '—' : metrics.totalOrders}</b>
+              <b>{loading ? '—' : metrics.totalOrders ?? '—'}</b>
               <small>Customer fulfillment queue</small>
             </article>
             <article className="kt-ov-stat">
               <span>PRODUCTION BATCHES</span>
-              <b>{loading ? '—' : metrics.activeBatches}</b>
+              <b>{loading ? '—' : metrics.activeBatches ?? '—'}</b>
               <small>Planned, ready &amp; in-progress runs</small>
             </article>
             <article className="kt-ov-stat">
               <span>ARTISAN WORKFORCE</span>
-              <b>{loading ? '—' : metrics.totalArtisans}</b>
+              <b>{loading ? '—' : metrics.totalArtisans ?? '—'}</b>
               <small>Registered cluster makers</small>
             </article>
             <article className="kt-ov-stat">
               <span>LOW STOCK ALERTS</span>
-              <b>{loading ? '—' : metrics.lowStockItems}</b>
+              <b>{loading ? '—' : metrics.lowStockItems ?? '—'}</b>
               <small>Raw materials below reorder</small>
             </article>
           </>
@@ -223,8 +251,8 @@ export default function Overview() {
             {loading
               ? 'Loading…'
               : isArtisan
-                ? `${metrics.activeBatches} assignments`
-                : `${metrics.totalArtisans} artisans`}
+                ? `${metrics.activeBatches ?? '—'} assignments`
+                : `${metrics.totalArtisans ?? '—'} artisans`}
             <small> · {formatUserRole(user?.role)}</small>
           </b>
           <em>

@@ -10,6 +10,7 @@ import { AttendanceCorrectionRequest } from '../src/models/attendanceCorrection.
 import { Cluster } from '../src/models/cluster.model.js';
 import { ShiftPolicy } from '../src/models/shiftPolicy.model.js';
 import { User } from '../src/models/user.model.js';
+import { migrateAttendanceCorrectionIndex } from '../src/migrations/attendanceCorrectionIndex.migration.js';
 import { reconcileIncompleteCorrections } from '../src/services/attendanceCorrection.service.js';
 import { acquireResolutionLock } from '../src/services/attendanceMutation.service.js';
 
@@ -61,6 +62,17 @@ describe('Milestone 8 Phase 2.1 – AttendanceCorrectionRequest Submission, List
 
   before(async () => {
     await connectDB(TEST_MONGODB_URI);
+    await migrateAttendanceCorrectionIndex();
+    const repeatedMigration = await migrateAttendanceCorrectionIndex();
+    assert.equal(repeatedMigration.changed, false);
+    const correctionIndexes = await AttendanceCorrectionRequest.collection.indexes();
+    const activeCorrectionIndex = correctionIndexes.find(
+      (index) => index.name === 'attendance_1'
+    );
+    assert.deepEqual(activeCorrectionIndex.partialFilterExpression, {
+      status: 'PENDING',
+      syncState: 'SYNCED',
+    });
     process.env.JWT_SECRET = TEST_JWT_SECRET;
     process.env.NODE_ENV = 'test';
 

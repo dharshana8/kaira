@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useOutletContext } from 'react-router-dom'
 import { SparklesIcon } from 'lucide-react'
 import api from '../api/client.js'
+import { getWorkspaceClusterParams } from '../utils/workspace.js'
 import { ConfettiTrigger, fireConfetti } from '../components/ConfettiCannon.jsx'
 import {
   AlertBanner,
@@ -43,6 +45,7 @@ const EMPTY_CLUSTER = {
 
 export default function ArtisansPage() {
   const { user, showGreeting } = useAuth()
+  const { activeWorkspace } = useOutletContext() || {}
   const isSuperAdmin = user?.role === 'SUPER_ADMIN'
   const canManage = isManagerOrAdmin(user?.role)
   const isArtisan = user?.role === 'ARTISAN'
@@ -89,11 +92,11 @@ export default function ArtisansPage() {
     setError('')
     try {
       if (isArtisan) {
-        const { data } = await api.get('/artisans/me').catch(() => ({ data: null }))
+        const { data } = await api.get('/artisans/me')
         const prof = data?.data?.artisan
         setArtisans(prof ? [prof] : [])
       } else {
-        const params = { page, limit: 12 }
+        const params = { page, limit: 12, ...getWorkspaceClusterParams(activeWorkspace) }
         if (search.trim()) params.search = search.trim()
         if (statusFilter) params.employmentStatus = statusFilter
         const { data } = await api.get('/artisans', { params })
@@ -105,7 +108,7 @@ export default function ArtisansPage() {
     } finally {
       setLoading(false)
     }
-  }, [page, search, statusFilter, isArtisan])
+  }, [page, search, statusFilter, isArtisan, activeWorkspace?.id])
 
   const loadClusters = useCallback(async () => {
     if (!canManage) return
@@ -149,7 +152,7 @@ export default function ArtisansPage() {
     setEditingArtisan(null)
     setArtisanForm({
       ...EMPTY_ARTISAN,
-      cluster: clusters[0]?._id || '',
+      cluster: getWorkspaceClusterParams(activeWorkspace).cluster || clusters[0]?._id || '',
     })
     setArtisanModal(true)
   }

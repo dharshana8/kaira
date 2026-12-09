@@ -27,6 +27,7 @@ function createOAuthState() {
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [sessionError, setSessionError] = useState(null)
   const [greetingPopup, setGreetingPopup] = useState(null)
   const [googleConfig, setGoogleConfig] = useState({
     loaded: false,
@@ -37,6 +38,8 @@ export function AuthProvider({ children }) {
   })
 
   const loadSession = useCallback(async () => {
+    setLoading(true)
+    setSessionError(null)
     const token = getStoredToken()
     if (!token) {
       setUser(null)
@@ -47,9 +50,20 @@ export function AuthProvider({ children }) {
     try {
       const { data } = await api.get('/auth/me')
       setUser(data?.data?.user || null)
-    } catch {
-      clearStoredToken()
+    } catch (err) {
       setUser(null)
+      if (err.response?.status === 401) {
+        clearStoredToken()
+        setSessionError({
+          message: 'Your session expired. Please sign in again.',
+          retryable: false,
+        })
+      } else {
+        setSessionError({
+          message: 'Unable to verify your saved session. Check your connection and retry.',
+          retryable: true,
+        })
+      }
     } finally {
       setLoading(false)
     }
@@ -86,6 +100,10 @@ export function AuthProvider({ children }) {
     const onExpired = () => {
       setUser(null)
       setLoading(false)
+      setSessionError({
+        message: 'Your session expired. Please sign in again.',
+        retryable: false,
+      })
     }
     window.addEventListener('kottravai:auth-expired', onExpired)
     return () => window.removeEventListener('kottravai:auth-expired', onExpired)
@@ -99,6 +117,7 @@ export function AuthProvider({ children }) {
       throw new Error('Unexpected authentication response from server.')
     }
     setStoredToken(token)
+    setSessionError(null)
     sessionStorage.setItem('kottravai_just_logged_in', '1')
     setUser(authedUser)
     return authedUser
@@ -112,6 +131,7 @@ export function AuthProvider({ children }) {
       throw new Error('Unexpected registration response from server.')
     }
     setStoredToken(token)
+    setSessionError(null)
     sessionStorage.setItem('kottravai_just_logged_in', '1')
     setUser(authedUser)
     return authedUser
@@ -171,6 +191,7 @@ export function AuthProvider({ children }) {
       throw new Error('Unexpected Google sign-in response from server.')
     }
     setStoredToken(token)
+    setSessionError(null)
     sessionStorage.setItem('kottravai_just_logged_in', '1')
     setUser(authedUser)
     return { pendingApproval: false, user: authedUser }
@@ -179,6 +200,7 @@ export function AuthProvider({ children }) {
   const logout = useCallback(() => {
     clearStoredToken()
     setUser(null)
+    setSessionError(null)
   }, [])
 
   const showGreeting = useCallback((payload) => {
@@ -193,6 +215,7 @@ export function AuthProvider({ children }) {
     () => ({
       user,
       loading,
+      sessionError,
       isAuthenticated: Boolean(user),
       googleConfig,
       greetingPopup,
@@ -208,6 +231,7 @@ export function AuthProvider({ children }) {
     [
       user,
       loading,
+      sessionError,
       googleConfig,
       greetingPopup,
       showGreeting,

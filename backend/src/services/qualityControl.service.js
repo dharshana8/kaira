@@ -27,6 +27,7 @@ function populatePlan(query) {
 
 async function assertQcAccess(clusterId, requester, { write = false } = {}) {
   if (requester.role === 'SUPER_ADMIN') return;
+  if (!write && requester.role === 'FINANCE_MANAGER') return;
   if (!write && requester.role === 'QUALITY_INSPECTOR') return;
   if (write && requester.role === 'QUALITY_INSPECTOR') return;
   if (requester.role === 'CLUSTER_MANAGER') {
@@ -59,6 +60,7 @@ export async function listQcQueue(query, requester) {
 
   if (query.cluster) {
     validateObjectId(query.cluster, 'cluster ID');
+    await assertQcAccess(query.cluster, requester);
     batchFilter.cluster = query.cluster;
     planFilter.cluster = query.cluster;
   }
@@ -151,6 +153,14 @@ export async function approvePlan(planId, payload, requester) {
   if (!plan) throw new AppError('ProductionPlan not found.', 404);
 
   await assertQcAccess(plan.cluster, requester, { write: true });
+
+  const nonApprovedBatches = await ProductionBatch.countDocuments({
+    productionPlan: plan._id,
+    status: { $nin: ['QC_APPROVED', 'CANCELLED'] },
+  });
+  if (nonApprovedBatches > 0) {
+    throw new AppError('All production batches must be QC-approved before approving the plan.', 409);
+  }
   assertValidPlanTransition(plan.status, 'QC_APPROVED');
 
   if (payload?.notes) plan.notes = String(payload.notes).trim();
@@ -183,6 +193,7 @@ export async function getQcStats(query, requester) {
   }
   if (query.cluster) {
     validateObjectId(query.cluster, 'cluster ID');
+    await assertQcAccess(query.cluster, requester);
     filter.cluster = query.cluster;
   }
 

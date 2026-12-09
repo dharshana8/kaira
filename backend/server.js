@@ -16,6 +16,9 @@ async function startServer() {
       googleClientSecret: env.googleClientSecret,
       googleRedirectUri: env.googleRedirectUri,
       googleAllowedDomains: env.googleAllowedDomains,
+      geminiApiKey: env.geminiApiKey,
+      geminiModel: env.geminiModel,
+      mlServiceUrl: env.mlServiceUrl,
     });
 
     const server = app.listen(env.port, () => {

@@ -271,6 +271,7 @@ export async function checkOutArtisan(payload = {}, requester) {
     'netWorkedMinutes',
   ]);
 
+  const operationStartedAt = new Date();
   const { artisan, manualCodeUsed } = await resolveArtisanForAttendance(payload, requester);
   const now = new Date();
 
@@ -281,6 +282,16 @@ export async function checkOutArtisan(payload = {}, requester) {
 
   if (!openSession) {
     throw new AppError('No active check-in session found to check out.', 400);
+  }
+
+  if (openSession.status === 'ON_BREAK') {
+    const activeBreak = openSession.breaks[openSession.breaks.length - 1];
+    if (activeBreak?.startTime >= operationStartedAt) {
+      throw new AppError(
+        'Concurrent attendance state conflict. Please retry.',
+        409
+      );
+    }
   }
 
   if (now.getTime() - openSession.checkInTime.getTime() > MAX_CONTINUOUS_SESSION_MS) {
@@ -338,6 +349,7 @@ export async function checkOutArtisan(payload = {}, requester) {
  * Starts a break on the authenticated ARTISAN's active CHECKED_IN session.
  */
 export async function startArtisanBreak(payload = {}, requester) {
+  const operationStartedAt = new Date();
   const artisan = await resolveActiveArtisan(requester);
   const now = new Date();
 
@@ -347,6 +359,19 @@ export async function startArtisanBreak(payload = {}, requester) {
   });
 
   if (!openSession) {
+    const recentlyClosedSession = await ArtisanAttendance.findOne({
+      artisan: artisan._id,
+      checkOutTime: { $gte: operationStartedAt },
+      updatedAt: { $gte: operationStartedAt },
+    })
+      .select('_id')
+      .lean();
+    if (recentlyClosedSession) {
+      throw new AppError(
+        'Concurrent attendance state conflict. Please retry.',
+        409
+      );
+    }
     throw new AppError('Cannot start a break without an active check-in session.', 400);
   }
   if (openSession.status === 'ON_BREAK') {

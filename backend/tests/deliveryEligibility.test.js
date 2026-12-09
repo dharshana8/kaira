@@ -21,6 +21,8 @@ import { ProductionProgress } from '../src/models/productionProgress.model.js';
 import { QCInspection } from '../src/models/qcInspection.model.js';
 import { RawMaterial } from '../src/models/rawMaterial.model.js';
 import { User } from '../src/models/user.model.js';
+import { DeliveryRecord } from '../src/models/deliveryRecord.model.js';
+import { DeliveryCounter } from '../src/models/deliveryCounter.model.js';
 
 const TEST_MONGODB_URI = 'mongodb://127.0.0.1:27017/kaira_delivery_eligibility_test';
 const TEST_JWT_SECRET = 'kaira-test-deliv-secret-key-32charslongkey';
@@ -61,6 +63,7 @@ describe('Delivery Eligibility Tests', () => {
       QCInspection.init(),
       ProductionPlan.init(),
       ProductionBatch.init(),
+      DeliveryRecord.init(),
     ]);
 
     const app = createApp({ jwtSecret: TEST_JWT_SECRET });
@@ -72,6 +75,8 @@ describe('Delivery Eligibility Tests', () => {
   after(async () => {
     if (server) await new Promise((resolve) => server.close(resolve));
     await Promise.all([
+      DeliveryRecord.deleteMany({}),
+      DeliveryCounter.deleteMany({}),
       QCInspection.deleteMany({}),
       ProductionProgress.deleteMany({}),
       ArtisanAssignment.deleteMany({}),
@@ -95,6 +100,8 @@ describe('Delivery Eligibility Tests', () => {
 
   beforeEach(async () => {
     await Promise.all([
+      DeliveryRecord.deleteMany({}),
+      DeliveryCounter.deleteMany({}),
       QCInspection.deleteMany({}),
       ProductionProgress.deleteMany({}),
       ArtisanAssignment.deleteMany({}),
@@ -394,5 +401,106 @@ describe('Delivery Eligibility Tests', () => {
     );
     assert.ok(found, 'Approved order not found in delivery eligibility list');
     assert.equal(found.deliveryEligible, true);
+  });
+
+  it('6. Creates and dispatches a delivery for a QC-approved order', async () => {
+    const { orderId } = await createFullyApprovedOrder(2);
+
+    const createRes = await apiRequest('/api/deliveries', {
+      method: 'POST',
+      token: managerToken,
+      body: { order: orderId },
+    });
+    assert.equal(createRes.status, 201);
+    const deliveryId = createRes.data.data.delivery._id;
+
+    const detailsRes = await apiRequest(`/api/deliveries/${deliveryId}/details`, {
+      method: 'PATCH',
+      token: managerToken,
+      body: { carrierName: 'Kaira Logistics', trackingNumber: 'KLR-1001', scheduledDeliveryDate: '2026-12-20' },
+    });
+    assert.equal(detailsRes.status, 200);
+    assert.equal(detailsRes.data.data.delivery.status, 'SCHEDULED');
+
+    const dispatchRes = await apiRequest(`/api/deliveries/${deliveryId}/dispatch`, {
+      method: 'PATCH',
+      token: managerToken,
+      body: {},
+    });
+    assert.equal(dispatchRes.status, 200);
+    assert.equal(dispatchRes.data.data.delivery.status, 'DISPATCHED');
+
+    const historyRes = await apiRequest(`/api/deliveries/${deliveryId}/history`, { token: financeToken });
+    assert.equal(historyRes.status, 200);
+    assert.ok(historyRes.data.data.history.length >= 3);
+  });
+
+  it('7. Rejects delivery creation for a non-QC-approved order', async () => {
+    const orderNumber = await generateOrderNumber();
+    const order = await Order.create({
+      orderNumber,
+      customer: customer._id,
+      cluster: clusterA._id,
+      status: 'CONFIRMED',
+      confirmedAt: new Date(),
+      confirmedBy: managerUser._id,
+      orderItems: [{ product: product._id, productName: product.productName, productCode: product.productCode, quantity: 1, unit: 'piece', unitPrice: 200, discount: 0, taxPercentage: 0, subtotal: 200, taxAmount: 0, total: 200 }],
+      subtotal: 200,
+      totalDiscount: 0,
+      totalTax: 0,
+      grandTotal: 200,
+      materialPlanSnapshot: makeSnapshot(1),
+      createdBy: adminUser._id,
+    });
+
+    const createRes = await apiRequest('/api/delivery', {
+      method: 'POST',
+      token: financeToken,
+      body: { orderId: order._id.toString() },
+    });
+    assert.equal(createRes.status, 409);
+  });
+
+  it('8. Supports delivered, failed, and rescheduled delivery states', async () => {
+    const { orderId } = await createFullyApprovedOrder(1);
+    const createRes = await apiRequest('/api/deliveries', { method: 'POST', token: financeToken, body: { order: orderId } });
+    const deliveryId = createRes.data.data.delivery._id;
+
+    await apiRequest(`/api/deliveries/${deliveryId}/details`, {
+      method: 'PATCH',
+      token: financeToken,
+      body: { carrierName: 'Kaira Freight', trackingNumber: 'KF-22', scheduledDeliveryDate: '2026-12-18' },
+    });
+    await apiRequest(`/api/deliveries/${deliveryId}/dispatch`, { method: 'PATCH', token: financeToken, body: {} });
+
+    const failedRes = await apiRequest(`/api/deliveries/${deliveryId}/failed`, {
+      method: 'PATCH',
+      token: financeToken,
+      body: { failureReason: 'Recipient unavailable' },
+    });
+    assert.equal(failedRes.status, 200);
+    assert.equal(failedRes.data.data.delivery.status, 'FAILED');
+
+    const rescheduleRes = await apiRequest(`/api/deliveries/${deliveryId}/reschedule`, {
+      method: 'PATCH',
+      token: financeToken,
+      body: { scheduledDeliveryDate: '2026-12-22' },
+    });
+    assert.equal(rescheduleRes.status, 200);
+    assert.equal(rescheduleRes.data.data.delivery.status, 'SCHEDULED');
+
+    await apiRequest(`/api/deliveries/${deliveryId}/dispatch`, { method: 'PATCH', token: financeToken, body: {} });
+    await apiRequest(`/api/deliveries/${deliveryId}/status`, {
+      method: 'PATCH',
+      token: financeToken,
+      body: { status: 'IN_TRANSIT' },
+    });
+    const deliveredRes = await apiRequest(`/api/deliveries/${deliveryId}/delivered`, {
+      method: 'PATCH',
+      token: financeToken,
+      body: { receivedBy: 'Customer', deliveryProof: 'pod-001' },
+    });
+    assert.equal(deliveredRes.status, 200);
+    assert.equal(deliveredRes.data.data.delivery.status, 'DELIVERED');
   });
 });

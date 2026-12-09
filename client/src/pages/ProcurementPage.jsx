@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useOutletContext } from 'react-router-dom'
 import api from '../api/client.js'
+import { getWorkspaceClusterParams } from '../utils/workspace.js'
 import { fireConfetti } from '../components/ConfettiCannon.jsx'
 import {
   AlertBanner,
@@ -17,6 +19,7 @@ import { useAuth } from '../context/AuthContext.jsx'
 
 export default function ProcurementPage() {
   const { user } = useAuth()
+  const { activeWorkspace } = useOutletContext() || {}
   const canManage = isManagerOrAdmin(user?.role)
   const canApprove = user?.role === 'SUPER_ADMIN' || user?.role === 'FINANCE_MANAGER'
 
@@ -62,7 +65,7 @@ export default function ProcurementPage() {
     setError('')
     try {
       if (tab === 'pos') {
-        const params = { page, limit: 12 }
+        const params = { page, limit: 12, ...getWorkspaceClusterParams(activeWorkspace) }
         if (statusFilter) params.status = statusFilter
         const { data } = await api.get('/purchase-orders', { params })
         setPos(data?.data?.purchaseOrders || [])
@@ -77,7 +80,7 @@ export default function ProcurementPage() {
     } finally {
       setLoading(false)
     }
-  }, [tab, page, statusFilter])
+  }, [tab, page, statusFilter, activeWorkspace?.id])
 
   useEffect(() => {
     loadData()
@@ -86,14 +89,16 @@ export default function ProcurementPage() {
   useEffect(() => {
     if (!canManage) return
     Promise.all([
-      api.get('/suppliers', { params: { limit: 100, isActive: true } }).catch(() => null),
-      api.get('/clusters', { params: { limit: 50, isActive: true } }).catch(() => null),
-      api.get('/raw-materials', { params: { limit: 100 } }).catch(() => null),
-    ]).then(([sRes, cRes, rmRes]) => {
-      if (sRes) setSuppliers(sRes.data?.data?.suppliers || [])
-      if (cRes) setClusters(cRes.data?.data?.clusters || [])
-      if (rmRes) setRawMaterials(rmRes.data?.data?.rawMaterials || [])
-    })
+      api.get('/suppliers', { params: { limit: 100, isActive: true } }),
+      api.get('/clusters', { params: { limit: 50, isActive: true } }),
+      api.get('/raw-materials', { params: { limit: 100 } }),
+    ])
+      .then(([sRes, cRes, rmRes]) => {
+        setSuppliers(sRes.data?.data?.suppliers || [])
+        setClusters(cRes.data?.data?.clusters || [])
+        setRawMaterials(rmRes.data?.data?.rawMaterials || [])
+      })
+      .catch((err) => setError(extractErrorMessage(err, 'Failed to load procurement form data.')))
   }, [canManage])
 
   const handleCreatePO = async (e) => {
@@ -238,7 +243,7 @@ export default function ProcurementPage() {
                   onClick={() => {
                     setPoForm({
                       supplier: suppliers[0]?._id || '',
-                      cluster: clusters[0]?._id || '',
+                      cluster: getWorkspaceClusterParams(activeWorkspace).cluster || clusters[0]?._id || '',
                       expectedDeliveryDate: '',
                       notes: '',
                       items: [{ rawMaterial: rawMaterials[0]?._id || '', quantity: 10, unitPrice: 100, taxPercentage: 0 }],
@@ -260,7 +265,7 @@ export default function ProcurementPage() {
                       phoneNumber: '',
                       email: '',
                       paymentTerms: '',
-                      cluster: clusters[0]?._id || '',
+                      cluster: getWorkspaceClusterParams(activeWorkspace).cluster || clusters[0]?._id || '',
                     })
                     setSupModal(true)
                   }}

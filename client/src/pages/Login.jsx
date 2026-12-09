@@ -74,6 +74,8 @@ export default function Login() {
   const {
     isAuthenticated,
     loading,
+    sessionError,
+    refreshSession,
     googleConfig,
     loginWithPassword,
     registerWithPassword,
@@ -296,6 +298,22 @@ export default function Login() {
             {error && (
               <p className="kt-error" role="alert">
                 {error}
+              </p>
+            )}
+
+            {sessionError && (
+              <p className="kt-error" role="alert">
+                {sessionError.message}{' '}
+                {sessionError.retryable && (
+                  <button
+                    type="button"
+                    className="kt-btn kt-btn-secondary kt-btn-sm"
+                    style={{ marginLeft: 8 }}
+                    onClick={refreshSession}
+                  >
+                    Retry session verification
+                  </button>
+                )}
               </p>
             )}
 

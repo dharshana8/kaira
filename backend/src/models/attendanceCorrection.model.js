@@ -30,6 +30,11 @@ export const CORRECTION_SYNC_STATES = Object.freeze([
   'MANUAL_INTERVENTION_REQUIRED',
 ]);
 
+export const ACTIVE_PENDING_CORRECTION_FILTER = Object.freeze({
+  status: 'PENDING',
+  syncState: 'SYNCED',
+});
+
 const snapshotBreakSchema = new mongoose.Schema(
   {
     startTime: { type: Date, required: true },
@@ -265,7 +270,7 @@ attendanceCorrectionSchema.index(
   { attendance: 1 },
   {
     unique: true,
-    partialFilterExpression: { status: 'PENDING', syncState: 'SYNCED' },
+    partialFilterExpression: ACTIVE_PENDING_CORRECTION_FILTER,
   }
 );
 

@@ -577,6 +577,59 @@ describe('Milestone 7 Phase 2 – Artisan Assignment & Production Task Managemen
     assert.equal(reopenRes.status, 400);
   });
 
+  it('filters production lists by selected cluster and preserves manager isolation', async () => {
+    const assignmentRes = await fetch(`${baseUrl}/api/production/assignments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${managerAToken}`,
+      },
+      body: JSON.stringify({
+        productionBatch: batchA._id.toString(),
+        artisan: artisan1._id.toString(),
+        assignedQuantity: 1,
+        expectedCompletionDate: '2026-12-09T00:00:00.000Z',
+      }),
+    });
+    assert.equal(assignmentRes.status, 201);
+
+    const taskRes = await fetch(`${baseUrl}/api/production/tasks`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${managerAToken}`,
+      },
+      body: JSON.stringify({
+        productionBatch: batchA._id.toString(),
+        taskName: 'Cluster filter test',
+        assignedArtisan: artisan1._id.toString(),
+      }),
+    });
+    assert.equal(taskRes.status, 201);
+
+    for (const resource of ['batches', 'assignments', 'tasks']) {
+      const selectedCluster = await fetch(
+        `${baseUrl}/api/production/${resource}?cluster=${clusterA._id}`,
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      assert.equal(selectedCluster.status, 200);
+      assert.equal((await selectedCluster.json()).data[resource].length, 1);
+
+      const otherCluster = await fetch(
+        `${baseUrl}/api/production/${resource}?cluster=${clusterB._id}`,
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      assert.equal(otherCluster.status, 200);
+      assert.equal((await otherCluster.json()).data[resource].length, 0);
+
+      const managerDenied = await fetch(
+        `${baseUrl}/api/production/${resource}?cluster=${clusterB._id}`,
+        { headers: { Authorization: `Bearer ${managerAToken}` } }
+      );
+      assert.equal(managerDenied.status, 403);
+    }
+  });
+
   it('enforces RBAC for unauthenticated, Cluster Manager B, Finance Manager, and Quality Inspector', async () => {
     const unauth = await fetch(`${baseUrl}/api/production/tasks`);
     assert.equal(unauth.status, 401);

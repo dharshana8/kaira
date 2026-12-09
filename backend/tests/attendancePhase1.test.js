@@ -649,6 +649,16 @@ describe('Milestone 8 Phase 1 – Models, Shift Policy, Check-In/Out & Break Tra
     }
   });
 
+  it('returns 400 when starting a break without any check-in session', async () => {
+    const result = await apiRequest('/api/attendance/breaks/start', {
+      method: 'POST',
+      token: artisan1Token,
+      body: { breakType: 'TEA' },
+    });
+
+    assert.equal(result.status, 400);
+  });
+
   it('rejects checkout after 24 hours (400) and blocks inactive/suspended artisan check-in (403)', async () => {
     mock.timers.enable({
       apis: ['Date'],

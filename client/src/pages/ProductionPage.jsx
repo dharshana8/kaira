@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useOutletContext } from 'react-router-dom'
 import api from '../api/client.js'
+import { getWorkspaceClusterParams } from '../utils/workspace.js'
 import {
   AlertBanner,
   EmptyState,
@@ -32,6 +34,7 @@ const BATCH_NEXT = {
 
 export default function ProductionPage() {
   const { user } = useAuth()
+  const { activeWorkspace } = useOutletContext() || {}
   const canManage = isManagerOrAdmin(user?.role)
   const isArtisan = user?.role === 'ARTISAN'
 
@@ -104,19 +107,27 @@ export default function ProductionPage() {
     setError('')
     try {
       if (tab === 'plans' && !isArtisan) {
-        const { data } = await api.get('/production/plans', { params: { page, limit: 12 } })
+        const { data } = await api.get('/production/plans', {
+          params: { page, limit: 12, ...getWorkspaceClusterParams(activeWorkspace) },
+        })
         setPlans(data?.data?.plans || [])
         setPagination(data?.data?.pagination || null)
       } else if (tab === 'batches') {
-        const { data } = await api.get('/production/batches', { params: { page, limit: 12 } })
+        const { data } = await api.get('/production/batches', {
+          params: { page, limit: 12, ...getWorkspaceClusterParams(activeWorkspace) },
+        })
         setBatches(data?.data?.batches || [])
         setPagination(data?.data?.pagination || null)
       } else if (tab === 'assignments') {
-        const { data } = await api.get('/production/assignments', { params: { page, limit: 12 } })
+        const { data } = await api.get('/production/assignments', {
+          params: { page, limit: 12, ...getWorkspaceClusterParams(activeWorkspace) },
+        })
         setAssignments(data?.data?.assignments || [])
         setPagination(data?.data?.pagination || null)
       } else if (tab === 'tasks') {
-        const { data } = await api.get('/production/tasks', { params: { page, limit: 12 } })
+        const { data } = await api.get('/production/tasks', {
+          params: { page, limit: 12, ...getWorkspaceClusterParams(activeWorkspace) },
+        })
         setTasks(data?.data?.tasks || [])
         setPagination(data?.data?.pagination || null)
       }
@@ -125,7 +136,7 @@ export default function ProductionPage() {
     } finally {
       setLoading(false)
     }
-  }, [tab, page, isArtisan])
+  }, [tab, page, isArtisan, activeWorkspace?.id])
 
   useEffect(() => {
     loadTab()
@@ -133,18 +144,21 @@ export default function ProductionPage() {
 
   useEffect(() => {
     if (!canManage) return
+    const clusterParams = getWorkspaceClusterParams(activeWorkspace)
     Promise.all([
-      api.get('/orders', { params: { status: 'CONFIRMED', limit: 50 } }).catch(() => null),
-      api.get('/artisans', { params: { employmentStatus: 'ACTIVE', limit: 100 } }).catch(() => null),
-      api.get('/production/plans', { params: { limit: 50 } }).catch(() => null),
-      api.get('/production/batches', { params: { limit: 50 } }).catch(() => null),
-    ]).then(([oRes, aRes, pRes, bRes]) => {
-      if (oRes) setOrders(oRes.data?.data?.orders || [])
-      if (aRes) setArtisans(aRes.data?.data?.artisans || [])
-      if (pRes) setPlans(pRes.data?.data?.plans || [])
-      if (bRes) setBatches(bRes.data?.data?.batches || [])
-    })
-  }, [canManage])
+      api.get('/orders', { params: { status: 'CONFIRMED', limit: 50, ...clusterParams } }),
+      api.get('/artisans', { params: { employmentStatus: 'ACTIVE', limit: 100, ...clusterParams } }),
+      api.get('/production/plans', { params: { limit: 50, ...clusterParams } }),
+      api.get('/production/batches', { params: { limit: 50, ...clusterParams } }),
+    ])
+      .then(([oRes, aRes, pRes, bRes]) => {
+        setOrders(oRes.data?.data?.orders || [])
+        setArtisans(aRes.data?.data?.artisans || [])
+        setPlans(pRes.data?.data?.plans || [])
+        setBatches(bRes.data?.data?.batches || [])
+      })
+      .catch((err) => setError(extractErrorMessage(err, 'Failed to load production form data.')))
+  }, [canManage, activeWorkspace?.id])
 
   const handlePlanTransition = async (planId, status) => {
     setError('')
@@ -245,8 +259,9 @@ export default function ProductionPage() {
         params: { limit: 20 },
       })
       setProgressHistory(data?.data?.progress || data?.data?.entries || [])
-    } catch {
+    } catch (err) {
       setProgressHistory([])
+      setError(extractErrorMessage(err, 'Failed to load batch progress history.'))
     }
   }
 

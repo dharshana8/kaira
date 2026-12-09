@@ -198,6 +198,7 @@ export async function listOrdersWithDeliveryEligibility(query, requester) {
 
   if (query.cluster) {
     validateObjectId(query.cluster, 'cluster ID');
+    await assertEligibilityAccess(query.cluster, requester);
     orderFilter.cluster = query.cluster;
   }
 

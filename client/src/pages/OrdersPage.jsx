@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useOutletContext } from 'react-router-dom'
 import api from '../api/client.js'
+import { getWorkspaceClusterParams } from '../utils/workspace.js'
 import {
   AlertBanner,
   EmptyState,
@@ -29,6 +31,7 @@ const NEXT_STATUS_OPTIONS = {
 
 export default function OrdersPage() {
   const { user } = useAuth()
+  const { activeWorkspace } = useOutletContext() || {}
   const canEdit = isManagerOrAdmin(user?.role)
 
   const [orders, setOrders] = useState([])
@@ -70,7 +73,7 @@ export default function OrdersPage() {
     setLoading(true)
     setError('')
     try {
-      const params = { page, limit: 12 }
+      const params = { page, limit: 12, ...getWorkspaceClusterParams(activeWorkspace) }
       if (search.trim()) params.search = search.trim()
       if (statusFilter) params.status = statusFilter
       if (priorityFilter) params.priority = priorityFilter
@@ -82,7 +85,7 @@ export default function OrdersPage() {
     } finally {
       setLoading(false)
     }
-  }, [page, search, statusFilter, priorityFilter])
+  }, [page, search, statusFilter, priorityFilter, activeWorkspace?.id])
 
   useEffect(() => {
     loadOrders()
@@ -90,16 +93,19 @@ export default function OrdersPage() {
 
   useEffect(() => {
     if (!canEdit) return
+    const clusterParams = getWorkspaceClusterParams(activeWorkspace)
     Promise.all([
-      api.get('/customers', { params: { limit: 100, isActive: true } }).catch(() => null),
-      api.get('/clusters', { params: { limit: 50, isActive: true } }).catch(() => null),
-      api.get('/products', { params: { limit: 100, isActive: true } }).catch(() => null),
-    ]).then(([custRes, clusRes, prodRes]) => {
-      if (custRes) setCustomers(custRes.data?.data?.customers || [])
-      if (clusRes) setClusters(clusRes.data?.data?.clusters || [])
-      if (prodRes) setProducts(prodRes.data?.data?.products || [])
-    })
-  }, [canEdit])
+      api.get('/customers', { params: { limit: 100, isActive: true, ...clusterParams } }),
+      api.get('/clusters', { params: { limit: 50, isActive: true } }),
+      api.get('/products', { params: { limit: 100, isActive: true, ...clusterParams } }),
+    ])
+      .then(([custRes, clusRes, prodRes]) => {
+        setCustomers(custRes.data?.data?.customers || [])
+        setClusters(clusRes.data?.data?.clusters || [])
+        setProducts(prodRes.data?.data?.products || [])
+      })
+      .catch((err) => setError(extractErrorMessage(err, 'Failed to load order form data.')))
+  }, [canEdit, activeWorkspace?.id])
 
   const openOrderDetail = async (order) => {
     setSelectedOrder(order)
@@ -109,7 +115,10 @@ export default function OrdersPage() {
     try {
       const [ordRes, resRes] = await Promise.all([
         api.get(`/orders/${order._id}`),
-        api.get(`/inventory/orders/${order._id}/reservations`).catch(() => null),
+        api.get(`/inventory/orders/${order._id}/reservations`).catch((err) => {
+          setError(extractErrorMessage(err, 'Failed to load order reservations.'))
+          return null
+        }),
       ])
       const freshOrder = ordRes.data?.data?.order || order
       setSelectedOrder(freshOrder)
@@ -117,7 +126,10 @@ export default function OrdersPage() {
       if (freshOrder.status !== 'DRAFT' && freshOrder.status !== 'CANCELLED') {
         const mcRes = await api
           .get(`/inventory/order/${order._id}/material-check`)
-          .catch(() => null)
+          .catch((err) => {
+            setError(extractErrorMessage(err, 'Failed to load the order material check.'))
+            return null
+          })
         setMaterialCheck(mcRes?.data?.data || null)
       }
     } catch (err) {
@@ -260,7 +272,7 @@ export default function OrdersPage() {
               onClick={() => {
                 setCreateForm({
                   customer: customers[0]?._id || '',
-                  cluster: clusters[0]?._id || '',
+                  cluster: getWorkspaceClusterParams(activeWorkspace).cluster || clusters[0]?._id || '',
                   orderType: 'RETAIL',
                   priority: 'NORMAL',
                   expectedDeliveryDate: '',

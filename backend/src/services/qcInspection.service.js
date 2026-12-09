@@ -96,6 +96,12 @@ export async function createQCInspection(payload, requester) {
   if (!QC_DECISIONS.includes(decisionNorm)) {
     throw new AppError(`Invalid decision. Must be one of: ${QC_DECISIONS.join(', ')}.`, 400);
   }
+  if (defectDetails !== undefined && !Array.isArray(defectDetails)) {
+    throw new AppError('defectDetails must be an array.', 400);
+  }
+  if (inspectionDate && Number.isNaN(new Date(inspectionDate).getTime())) {
+    throw new AppError('inspectionDate must be a valid date.', 400);
+  }
 
   const inspectionNumber = await generateQCInspectionNumber();
 
@@ -111,7 +117,7 @@ export async function createQCInspection(payload, requester) {
     rejectedQuantity: rejected,
     reworkedQuantity: reworked,
     decision: decisionNorm,
-    defectDetails: Array.isArray(defectDetails) ? defectDetails : [],
+    defectDetails: defectDetails || [],
     remarks: remarks ? String(remarks).trim() : undefined,
     createdBy: requester._id,
     updatedBy: requester._id,
@@ -150,6 +156,7 @@ export async function listQCInspections(query, requester) {
   }
   if (query.cluster) {
     validateObjectId(query.cluster, 'cluster ID');
+    await assertInspectionAccess(query.cluster, requester);
     filter.cluster = query.cluster;
   }
   if (query.inspector) {

@@ -9,7 +9,15 @@ const VALID_NODE_ENVS = new Set(['development', 'test', 'production']);
  * Throws a descriptive error if required values are missing or invalid.
  *
  * @param {Record<string, string | undefined>} sourceEnv
- * @returns {Readonly<{nodeEnv: string, port: number, mongodbUri: string, corsOrigin: string | string[]}>}
+ * @returns {Readonly<{
+ *   nodeEnv: string,
+ *   port: number,
+ *   mongodbUri: string,
+ *   corsOrigin: string | string[],
+ *   jwtSecret: string,
+ *   jwtExpiresIn: string,
+ *   mlServiceUrl: string
+ * }>}
  */
 export function validateEnv(sourceEnv = process.env) {
   const nodeEnv = sourceEnv.NODE_ENV || 'development';
@@ -63,6 +71,33 @@ export function validateEnv(sourceEnv = process.env) {
     .split(',')
     .map((d) => d.trim().toLowerCase())
     .filter(Boolean);
+  const geminiApiKey = sourceEnv.GEMINI_API_KEY?.trim() || '';
+  const geminiModel = sourceEnv.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
+  if (!/^[A-Za-z0-9._-]{1,100}$/.test(geminiModel)) {
+    throw new Error('Invalid GEMINI_MODEL format.');
+  }
+
+  const rawMlServiceUrl =
+    sourceEnv.ML_SERVICE_URL?.trim() || 'http://127.0.0.1:8000';
+  let mlServiceUrl;
+  try {
+    const parsedUrl = new URL(rawMlServiceUrl);
+    if (
+      !['http:', 'https:'].includes(parsedUrl.protocol) ||
+      parsedUrl.username ||
+      parsedUrl.password ||
+      parsedUrl.pathname !== '/' ||
+      parsedUrl.search ||
+      parsedUrl.hash
+    ) {
+      throw new Error();
+    }
+    mlServiceUrl = parsedUrl.origin;
+  } catch {
+    throw new Error(
+      'Invalid ML_SERVICE_URL. Provide an HTTP(S) service origin without credentials or a path.'
+    );
+  }
 
   return Object.freeze({
     nodeEnv,
@@ -75,13 +110,16 @@ export function validateEnv(sourceEnv = process.env) {
     googleClientSecret,
     googleRedirectUri,
     googleAllowedDomains,
+    geminiApiKey,
+    geminiModel,
+    mlServiceUrl,
   });
 }
 
 /**
  * Loads .env (already triggered on import) and returns validated config.
  *
- * @returns {Readonly<{nodeEnv: string, port: number, mongodbUri: string, corsOrigin: string | string[]}>}
+ * @returns {ReturnType<typeof validateEnv>}
  */
 export function loadEnv() {
   return validateEnv(process.env);

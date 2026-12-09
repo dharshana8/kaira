@@ -56,6 +56,18 @@ describe('Environment validation', () => {
     );
   });
 
+  it('rejects unsafe or invalid ML service URLs', () => {
+    assert.throws(
+      () =>
+        validateEnv({
+          MONGODB_URI: TEST_MONGODB_URI,
+          JWT_SECRET: 'test-secret-key-at-least-32-characters-long',
+          ML_SERVICE_URL: 'https://user:pass@example.com/analyze',
+        }),
+      /Invalid ML_SERVICE_URL/
+    );
+  });
+
   it('parses valid environment configuration', () => {
     const parsed = validateEnv({
       NODE_ENV: 'test',
@@ -63,11 +75,13 @@ describe('Environment validation', () => {
       MONGODB_URI: TEST_MONGODB_URI,
       CORS_ORIGIN: 'http://localhost:3000, https://example.com',
       JWT_SECRET: 'test-secret-key-at-least-32-characters-long',
+      ML_SERVICE_URL: 'http://localhost:8000/',
     });
     assert.equal(parsed.nodeEnv, 'test');
     assert.equal(parsed.port, 4000);
     assert.equal(parsed.mongodbUri, TEST_MONGODB_URI);
     assert.deepEqual(parsed.corsOrigin, ['http://localhost:3000', 'https://example.com']);
+    assert.equal(parsed.mlServiceUrl, 'http://localhost:8000');
   });
 });
 

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useOutletContext } from 'react-router-dom'
 import api from '../api/client.js'
+import { getWorkspaceClusterParams } from '../utils/workspace.js'
 import {
   AlertBanner,
   EmptyState,
@@ -18,6 +20,7 @@ const UNITS = ['piece', 'unit', 'kg', 'g', 'mg', 'l', 'ml', 'm', 'cm', 'mm', 'sq
 
 export default function InventoryPage() {
   const { user } = useAuth()
+  const { activeWorkspace } = useOutletContext() || {}
   const canManage = isManagerOrAdmin(user?.role)
 
   const [tab, setTab] = useState('stock')
@@ -76,14 +79,16 @@ export default function InventoryPage() {
     setError('')
     try {
       if (tab === 'stock') {
-        const params = { page, limit: 15 }
+        const params = { page, limit: 15, ...getWorkspaceClusterParams(activeWorkspace) }
         if (lowStockOnly) params.lowStock = true
         if (search.trim()) params.search = search.trim()
         const { data } = await api.get('/inventory', { params })
         setInventory(data?.data?.inventory || [])
         setPagination(data?.data?.pagination || null)
       } else if (tab === 'movements') {
-        const { data } = await api.get('/inventory/movements', { params: { page, limit: 15 } })
+        const { data } = await api.get('/inventory/movements', {
+          params: { page, limit: 15, ...getWorkspaceClusterParams(activeWorkspace) },
+        })
         setMovements(data?.data?.movements || [])
         setPagination(data?.data?.pagination || null)
       } else if (tab === 'materials') {
@@ -91,7 +96,9 @@ export default function InventoryPage() {
         setRawMaterials(data?.data?.rawMaterials || [])
         setPagination(data?.data?.pagination || null)
       } else if (tab === 'products') {
-        const { data } = await api.get('/products', { params: { page, limit: 20 } })
+        const { data } = await api.get('/products', {
+          params: { page, limit: 20, ...getWorkspaceClusterParams(activeWorkspace) },
+        })
         setProducts(data?.data?.products || [])
         setPagination(data?.data?.pagination || null)
       }
@@ -100,7 +107,7 @@ export default function InventoryPage() {
     } finally {
       setLoading(false)
     }
-  }, [tab, page, lowStockOnly, search])
+  }, [tab, page, lowStockOnly, search, activeWorkspace?.id])
 
   useEffect(() => {
     loadData()
@@ -109,14 +116,16 @@ export default function InventoryPage() {
   useEffect(() => {
     if (!canManage) return
     Promise.all([
-      api.get('/clusters', { params: { limit: 50, isActive: true } }).catch(() => null),
-      api.get('/raw-materials', { params: { limit: 100 } }).catch(() => null),
-      api.get('/product-categories', { params: { limit: 100 } }).catch(() => null),
-    ]).then(([cRes, rmRes, catRes]) => {
-      if (cRes) setClusters(cRes.data?.data?.clusters || [])
-      if (rmRes) setRawMaterials(rmRes.data?.data?.rawMaterials || [])
-      if (catRes) setCategories(catRes.data?.data?.categories || catRes.data?.data?.productCategories || [])
-    })
+      api.get('/clusters', { params: { limit: 50, isActive: true } }),
+      api.get('/raw-materials', { params: { limit: 100 } }),
+      api.get('/product-categories', { params: { limit: 100 } }),
+    ])
+      .then(([cRes, rmRes, catRes]) => {
+        setClusters(cRes.data?.data?.clusters || [])
+        setRawMaterials(rmRes.data?.data?.rawMaterials || [])
+        setCategories(catRes.data?.data?.categories || catRes.data?.data?.productCategories || [])
+      })
+      .catch((err) => setError(extractErrorMessage(err, 'Failed to load inventory form data.')))
   }, [canManage])
 
   const handleInitStock = async (e) => {
@@ -213,7 +222,7 @@ export default function InventoryPage() {
                   className="kt-btn kt-btn-primary"
                   onClick={() => {
                     setInitForm({
-                      cluster: clusters[0]?._id || '',
+                      cluster: getWorkspaceClusterParams(activeWorkspace).cluster || clusters[0]?._id || '',
                       rawMaterial: rawMaterials[0]?._id || '',
                       quantityOnHand: 0,
                       reorderLevel: 10,
@@ -246,7 +255,7 @@ export default function InventoryPage() {
                       productName: '',
                       productCode: '',
                       category: categories[0]?._id || '',
-                      cluster: clusters[0]?._id || '',
+                      cluster: getWorkspaceClusterParams(activeWorkspace).cluster || clusters[0]?._id || '',
                       unit: 'piece',
                       basePrice: 0,
                       sellingPrice: 0,
