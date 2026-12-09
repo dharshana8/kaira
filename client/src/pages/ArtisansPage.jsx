@@ -332,6 +332,17 @@ export default function ArtisansPage() {
     }
   }
 
+  const handleUserRoleChange = async (targetUser, newRole) => {
+    setError('')
+    try {
+      await api.patch(`/auth/users/${targetUser._id}/status`, { role: newRole })
+      setNotice(`Updated role for "${targetUser.email}" to ${newRole}.`)
+      loadUsers()
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to update user role.'))
+    }
+  }
+
   const handleReviewByEmail = async (action) => {
     if (!reviewEmail.trim()) {
       setError('Please enter an email address to approve or deny.')
@@ -713,7 +724,25 @@ export default function ArtisansPage() {
                         <td>
                           <span className="kt-mono">{(u.authProvider || 'LOCAL').toUpperCase()}</span>
                         </td>
-                        <td>{u.role}</td>
+                        <td>
+                          {u._id !== user?._id ? (
+                            <select
+                              className="kt-select"
+                              aria-label={`Role for ${u.email}`}
+                              value={u.role}
+                              onChange={(e) => handleUserRoleChange(u, e.target.value)}
+                              style={{ padding: '4px 8px', fontSize: 12 }}
+                            >
+                              {['SUPER_ADMIN', 'CLUSTER_MANAGER', 'ARTISAN', 'QUALITY_INSPECTOR', 'FINANCE_MANAGER'].map((r) => (
+                                <option key={r} value={r}>
+                                  {r}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="kt-mono">{u.role}</span>
+                          )}
+                        </td>
                         <td>
                           <span className="kt-cell-sub">
                             {u.approvalGreeting || '—'}

@@ -145,6 +145,7 @@ function fallbackSpeak(text, lang, onDone) {
 
 export default function VoiceAssistant() {
   const [open, setOpen] = useState(false)
+  const [mode, setMode] = useState('voice') // 'voice' | 'copilot'
   const [lang, setLang] = useState('ta') // 'ta' | 'en'
   const [convState, setConvState] = useState(IDLE_STATE)
   const [uiStatus, setUiStatus] = useState('IDLE')
@@ -281,6 +282,28 @@ export default function VoiceAssistant() {
     setUiStatus('PROCESSING')
 
     try {
+      if (mode === 'copilot') {
+        const { data } = await api.post('/copilot/ask', {
+          prompt: text.trim(),
+          language: lang,
+        })
+        const answer = data?.data?.answer
+        if (!answer) throw new Error('Invalid response from AI Copilot.')
+        setUiStatus('IDLE')
+        setMessages((prev) => [
+          ...prev,
+          { role: 'assistant', text: answer, time: formatTime() },
+        ])
+        setLastResponse(answer)
+        setIsSpeaking(true)
+        await speakText(
+          answer,
+          lang === 'ta' ? 'ta-IN' : 'en-IN',
+          () => setIsSpeaking(false)
+        )
+        return
+      }
+
       const { data } = await api.post('/voice/message', {
         text: text.trim(),
         conversationState: convState,
@@ -405,6 +428,19 @@ export default function VoiceAssistant() {
                 </div>
               </div>
               <div className="va-header-right">
+                {/* Mode toggle: Voice ERP vs Gemini AI Copilot */}
+                <div className="va-lang-toggle" title="Switch between Voice ERP and Gemini AI Copilot">
+                  <button
+                    className={`va-lang-btn${mode === 'voice' ? ' active' : ''}`}
+                    onClick={() => setMode('voice')}
+                    title="Voice ERP"
+                  >Voice</button>
+                  <button
+                    className={`va-lang-btn${mode === 'copilot' ? ' active' : ''}`}
+                    onClick={() => setMode('copilot')}
+                    title="Gemini AI Copilot"
+                  >AI</button>
+                </div>
                 {/* Language toggle */}
                 <div className="va-lang-toggle">
                   <button
