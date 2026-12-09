@@ -357,6 +357,29 @@ export async function getLowStockAlerts(query, requester) {
 }
 
 /**
+ * Generates procurement suggestions for low-stock inventory items based on reorder levels.
+ */
+export async function getProcurementSuggestions(query, requester) {
+  const result = await getLowStockAlerts(query, requester);
+  const items = result.inventory || [];
+  const suggestions = items.map((item) => {
+    const available = item.availableQuantity ?? 0;
+    const reorder = item.reorderLevel ?? 0;
+    const suggestedOrderQuantity = Math.max(reorder * 2 - available, 1);
+    return {
+      inventoryId: item._id,
+      cluster: item.cluster,
+      rawMaterial: item.rawMaterial,
+      availableQuantity: available,
+      reorderLevel: reorder,
+      suggestedOrderQuantity,
+      urgency: available <= 0 ? 'CRITICAL' : 'HIGH',
+    };
+  });
+  return { suggestions, pagination: result.pagination };
+}
+
+/**
  * Adjusts inventory stock IN or OUT and records an InventoryMovement audit entry.
  */
 export async function adjustInventory(inventoryId, payload, requester) {

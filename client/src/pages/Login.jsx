@@ -1,48 +1,90 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { fireConfetti } from '../components/ConfettiCannon.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
 
 function LoginVoiceHint() {
   const [spoken, setSpoken] = useState(false)
-  const btnRef = useRef(null)
+  const [listening, setListening] = useState(false)
 
-  const speak = () => {
-    if (!window.speechSynthesis) return
-    window.speechSynthesis.cancel()
-    const utt = new SpeechSynthesisUtterance(
-      'வணக்கம்! கைரா ERP-க்கு வரவேற்கிறோம். உங்கள் மின்னஞ்சல் மற்றும் கடவுச்சொல்லை உள்ளிடவும்.'
-    )
-    utt.lang = 'ta-IN'
-    utt.rate = 0.9
-    window.speechSynthesis.speak(utt)
-    setSpoken(true)
+  const speak = (text, onEnd) => {
+    if (window.responsiveVoice) {
+      window.responsiveVoice.cancel()
+      window.responsiveVoice.speak(text, 'Tamil Female', { rate: 0.88, pitch: 1, volume: 1, onend: onEnd })
+    } else if (window.speechSynthesis) {
+      window.speechSynthesis.cancel()
+      const utt = new SpeechSynthesisUtterance(text)
+      const voices = window.speechSynthesis.getVoices()
+      const v = voices.find(v => v.lang.startsWith('ta')) || voices.find(v => v.lang.startsWith('en')) || voices[0]
+      if (v) { utt.voice = v; utt.lang = v.lang } else utt.lang = 'ta-IN'
+      utt.rate = 0.88; utt.volume = 1
+      utt.onend = onEnd
+      window.speechSynthesis.speak(utt)
+    } else { onEnd?.() }
   }
 
-  // Auto-speak once on mount (requires prior user gesture on some browsers)
+  const listenAndRespond = () => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!SR) return
+    setListening(true)
+    const rec = new SR()
+    rec.lang = 'ta-IN'
+    rec.maxAlternatives = 5
+    rec.onresult = (e) => {
+      const said = Array.from(e.results).map(r =>
+        Array.from({ length: r.length }, (_, i) => r[i].transcript).join(' ')
+      ).join(' ').toLowerCase()
+      setListening(false)
+      // Detect login intent from speech
+      if (/login|sign in|உள்நுழை|ulguzhai|ulnuzhai|password|கடவுச்சொல்|kadavuchol/.test(said)) {
+        speak('சரி, உங்கள் மின்னஞ்சல் மற்றும் கடவுச்சொல்லை உள்ளிடுங்கள்.')
+      } else if (/register|sign up|புதிய|puthiya|new account|புதுசா|puthusa/.test(said)) {
+        speak('சரி, Register தாவலை தேர்ந்தெடுத்து உங்கள் பெயர், மின்னஞ்சல், கடவுச்சொல் உள்ளிடுங்கள்.')
+      } else if (/google|கூகிள்|gmail/.test(said)) {
+        speak('Google பொத்தானை அழுத்தி உங்கள் Gmail கணக்கில் உள்நுழையுங்கள்.')
+      } else if (/help|உதவி|utavi|enna|என்ன/.test(said)) {
+        speak('நீங்கள் மின்னஞ்சல் மற்றும் கடவுச்சொல் மூலம் அல்லது Google மூலம் உள்நுழையலாம்.')
+      } else {
+        speak('வணக்கம்! Login அல்லது Register என்று சொல்லுங்கள்.')
+      }
+    }
+    rec.onerror = () => setListening(false)
+    rec.onend = () => setListening(false)
+    rec.start()
+  }
+
+  const handleClick = () => {
+    setSpoken(true)
+    speak(
+      'வணக்கம்! கைரா ERP-க்கு வரவேற்கிறோம். உள்நுழைய Login என்று சொல்லுங்கள். புதிய கணக்கு தொடங்க Register என்று சொல்லுங்கள்.',
+      listenAndRespond
+    )
+  }
+
   useEffect(() => {
-    const t = setTimeout(speak, 800)
+    const t = setTimeout(handleClick, 1200)
     return () => clearTimeout(t)
   }, [])
 
   return (
     <button
-      ref={btnRef}
       type="button"
-      onClick={speak}
-      title="Login page voice welcome (Tamil)"
+      onClick={handleClick}
+      title="Voice assistant"
       style={{
         position: 'fixed', bottom: 28, right: 28, zIndex: 1000,
         width: 56, height: 56, borderRadius: '50%',
-        background: spoken ? '#10241c' : '#B4232F',
+        background: listening ? '#059669' : spoken ? '#10241c' : '#B4232F',
         color: '#fff', border: 'none', cursor: 'pointer',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         boxShadow: '0 4px 16px rgba(0,0,0,0.25)',
         fontSize: '1.4rem', transition: 'background 0.2s',
+        animation: listening ? 'loginMicPulse 1s ease infinite' : 'none',
       }}
-      aria-label="Speak login welcome"
+      aria-label="Voice assistant"
     >
-      🎙️
+      {listening ? '🎤' : '🎙️'}
+      <style>{`@keyframes loginMicPulse{0%,100%{box-shadow:0 0 0 0 rgba(5,150,105,0.6)}50%{box-shadow:0 0 0 12px rgba(5,150,105,0)}}`}</style>
     </button>
   )
 }

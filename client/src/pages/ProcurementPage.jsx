@@ -25,12 +25,14 @@ export default function ProcurementPage() {
 
   const [tab, setTab] = useState('pos')
   const [error, setError] = useState('')
+  const [suggestionError, setSuggestionError] = useState('')
   const [notice, setNotice] = useState('')
 
   const [pos, setPos] = useState([])
   const [suppliers, setSuppliers] = useState([])
   const [clusters, setClusters] = useState([])
   const [rawMaterials, setRawMaterials] = useState([])
+  const [suggestions, setSuggestions] = useState([])
   const [statusFilter, setStatusFilter] = useState('')
   const [page, setPage] = useState(1)
   const [pagination, setPagination] = useState(null)
@@ -42,7 +44,7 @@ export default function ProcurementPage() {
     cluster: '',
     expectedDeliveryDate: '',
     notes: '',
-    items: [{ rawMaterial: '', quantity: 10, unitPrice: 100, taxPercentage: 0 }],
+    items: [{ rawMaterial: '', quantity: 10, unitPrice: '', taxPercentage: 0 }],
   })
 
   const [receiveTarget, setReceiveTarget] = useState(null)
@@ -88,18 +90,42 @@ export default function ProcurementPage() {
 
   useEffect(() => {
     if (!canManage) return
+    let cancelled = false
+    setSuggestionError('')
+    setSuggestions([])
+
     Promise.all([
       api.get('/suppliers', { params: { limit: 100, isActive: true } }),
       api.get('/clusters', { params: { limit: 50, isActive: true } }),
       api.get('/raw-materials', { params: { limit: 100 } }),
     ])
       .then(([sRes, cRes, rmRes]) => {
+        if (cancelled) return
         setSuppliers(sRes.data?.data?.suppliers || [])
         setClusters(cRes.data?.data?.clusters || [])
         setRawMaterials(rmRes.data?.data?.rawMaterials || [])
       })
       .catch((err) => setError(extractErrorMessage(err, 'Failed to load procurement form data.')))
-  }, [canManage])
+
+    api
+      .get('/inventory/procurement-suggestions', {
+        params: { limit: 10, ...getWorkspaceClusterParams(activeWorkspace) },
+      })
+      .then(({ data }) => {
+        if (!cancelled) setSuggestions(data?.data?.suggestions || [])
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setSuggestionError(
+            extractErrorMessage(err, 'Failed to load procurement suggestions.')
+          )
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [canManage, activeWorkspace?.id])
 
   const handleCreatePO = async (e) => {
     e.preventDefault()
@@ -246,7 +272,7 @@ export default function ProcurementPage() {
                       cluster: getWorkspaceClusterParams(activeWorkspace).cluster || clusters[0]?._id || '',
                       expectedDeliveryDate: '',
                       notes: '',
-                      items: [{ rawMaterial: rawMaterials[0]?._id || '', quantity: 10, unitPrice: 100, taxPercentage: 0 }],
+                      items: [{ rawMaterial: rawMaterials[0]?._id || '', quantity: 10, unitPrice: '', taxPercentage: 0 }],
                     })
                     setPoModal(true)
                   }}
@@ -278,7 +304,14 @@ export default function ProcurementPage() {
         }
       />
 
-      <AlertBanner tone="error" message={error} onClose={() => setError('')} />
+      <AlertBanner
+        tone="error"
+        message={[error, suggestionError].filter(Boolean).join(' ')}
+        onClose={() => {
+          setError('')
+          setSuggestionError('')
+        }}
+      />
       <AlertBanner tone="success" message={notice} onClose={() => setNotice('')} />
 
       <div className="kt-tabs">
@@ -305,7 +338,73 @@ export default function ProcurementPage() {
       </div>
 
       {tab === 'pos' && (
-        <div className="kt-toolbar">
+        <>
+          {canManage && suggestions.length > 0 && (
+            <div className="kt-card" style={{ marginBottom: 16, padding: 14 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <strong>Low-Stock Procurement Suggestions ({suggestions.length})</strong>
+                <span style={{ fontSize: 12, opacity: 0.75 }}>Auto-calculated from reorder levels</span>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                {suggestions.map((sug) => (
+                  <div
+                    key={sug.inventoryId}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 10,
+                      padding: '8px 12px',
+                      border: '1px solid var(--kt-border, #e5e7eb)',
+                      borderRadius: 8,
+                      background: 'var(--kt-surface-alt, #f9fafb)',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 13 }}>
+                        {sug.rawMaterial?.materialName || sug.rawMaterial?.name || 'Raw Material'}{' '}
+                        <StatusBadge value={sug.urgency} />
+                      </div>
+                      <div style={{ fontSize: 12, opacity: 0.8 }}>
+                        Avail: {sug.availableQuantity} · Reorder: {sug.reorderLevel} · Suggest: {sug.suggestedOrderQuantity}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="kt-btn kt-btn-sm kt-btn-secondary"
+                      onClick={() => {
+                        setPoForm({
+                          supplier: suppliers[0]?._id || '',
+                          cluster:
+                            sug.cluster?._id ||
+                            sug.cluster ||
+                            getWorkspaceClusterParams(activeWorkspace).cluster ||
+                            clusters[0]?._id ||
+                            '',
+                          expectedDeliveryDate: '',
+                          notes: `Auto-suggested for ${
+                            sug.rawMaterial?.materialName || sug.rawMaterial?.name || 'low stock'
+                          }`,
+                          items: [
+                            {
+                              rawMaterial: sug.rawMaterial?._id || sug.rawMaterial || '',
+                              quantity: sug.suggestedOrderQuantity,
+                              unitPrice: '',
+                              taxPercentage: 0,
+                            },
+                          ],
+                        })
+                        setPoModal(true)
+                      }}
+                    >
+                      + Draft PO
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="kt-toolbar">
           <select
             className="kt-select"
             value={statusFilter}
@@ -322,6 +421,7 @@ export default function ProcurementPage() {
             ))}
           </select>
         </div>
+        </>
       )}
 
       {loading ? (

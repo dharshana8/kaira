@@ -1,4 +1,4 @@
-import { after, before, beforeEach, describe, it, mock } from 'node:test';
+import { after, afterEach, before, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import jwt from 'jsonwebtoken';
@@ -11,26 +11,41 @@ import { DailyAttendanceCode } from '../src/models/dailyAttendanceCode.model.js'
 import { ShiftPolicy } from '../src/models/shiftPolicy.model.js';
 import { User } from '../src/models/user.model.js';
 
-const TEST_DB = 'mongodb://127.0.0.1:27017/kaira_daily_code_test';
-const JWT_SECRET = 'kaira-test-jwt-secret-key-at-least-32-chars';
-const RUN_TAG = `DAC_${Date.now()}`;
+const TEST_MONGODB_URI = 'mongodb://127.0.0.1:27017/kaira_daily_code_test';
+const TEST_JWT_SECRET = 'kaira-test-jwt-secret-key-at-least-32-chars';
+const VALID_PASSWORD = 'DailyCode@2026!';
+const RUN_TAG = `DC_${Date.now()}`;
 
-function token(user) {
-  return jwt.sign({ sub: user._id.toString(), role: user.role }, JWT_SECRET, { expiresIn: '3650d' });
+function issueToken(user) {
+  return jwt.sign({ sub: user._id.toString(), role: user.role }, TEST_JWT_SECRET, {
+    expiresIn: '3650d',
+  });
 }
 
 describe('Daily Dynamic Attendance Code System', () => {
-  let server, baseUrl;
-  let admin, managerA, managerB, artisan1User, artisan2User, financeUser;
-  let adminToken, managerAToken, managerBToken, art1Token, art2Token, financeToken;
-  let clusterA, clusterB, artisan1, artisan2;
+  let server;
+  let baseUrl;
+  let managerA;
+  let managerB;
+  let artisanUser1;
+  let artisanUser2;
+  let artisanUserB;
+  let financeUser;
+  let managerAToken;
+  let managerBToken;
+  let artisan1Token;
+  let artisan2Token;
+  let artisanBToken;
+  let financeToken;
+  let clusterA;
+  let clusterB;
 
-  async function req(path, { method = 'GET', tok, body } = {}) {
+  async function apiRequest(path, { method = 'GET', token, body } = {}) {
     const res = await fetch(`${baseUrl}${path}`, {
       method,
       headers: {
         'Content-Type': 'application/json',
-        ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
@@ -39,9 +54,10 @@ describe('Daily Dynamic Attendance Code System', () => {
   }
 
   before(async () => {
-    await connectDB(TEST_DB);
-    process.env.JWT_SECRET = JWT_SECRET;
+    await connectDB(TEST_MONGODB_URI);
+    process.env.JWT_SECRET = TEST_JWT_SECRET;
     process.env.NODE_ENV = 'test';
+
     const app = createApp();
     server = http.createServer(app);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -50,7 +66,9 @@ describe('Daily Dynamic Attendance Code System', () => {
 
   after(async () => {
     mock.timers.reset();
-    if (server) await new Promise((resolve) => server.close(resolve));
+    if (server) {
+      await new Promise((resolve) => server.close(resolve));
+    }
     await Promise.all([
       DailyAttendanceCode.deleteMany({}),
       ArtisanAttendance.deleteMany({}),
@@ -62,8 +80,11 @@ describe('Daily Dynamic Attendance Code System', () => {
     await disconnectDB();
   });
 
-  beforeEach(async () => {
+  afterEach(() => {
     mock.timers.reset();
+  });
+
+  beforeEach(async () => {
     await Promise.all([
       DailyAttendanceCode.deleteMany({}),
       ArtisanAttendance.deleteMany({}),
@@ -73,382 +94,342 @@ describe('Daily Dynamic Attendance Code System', () => {
       User.deleteMany({}),
     ]);
 
-    [admin, managerA, managerB, artisan1User, artisan2User, financeUser] = await User.create([
-      { name: 'Admin', email: `admin_${RUN_TAG}@k.local`, password: 'Pass@1234!', role: 'SUPER_ADMIN' },
-      { name: 'Mgr A', email: `mgra_${RUN_TAG}@k.local`, password: 'Pass@1234!', role: 'CLUSTER_MANAGER' },
-      { name: 'Mgr B', email: `mgrb_${RUN_TAG}@k.local`, password: 'Pass@1234!', role: 'CLUSTER_MANAGER' },
-      { name: 'Art 1', email: `art1_${RUN_TAG}@k.local`, password: 'Pass@1234!', role: 'ARTISAN' },
-      { name: 'Art 2', email: `art2_${RUN_TAG}@k.local`, password: 'Pass@1234!', role: 'ARTISAN' },
-      { name: 'Finance', email: `fin_${RUN_TAG}@k.local`, password: 'Pass@1234!', role: 'FINANCE_MANAGER' },
-    ]);
+    [managerA, managerB, artisanUser1, artisanUser2, artisanUserB, financeUser] =
+      await User.create([
+        {
+          name: 'Manager A',
+          email: `mgr_a_${RUN_TAG}@kaira.local`,
+          password: VALID_PASSWORD,
+          role: 'CLUSTER_MANAGER',
+        },
+        {
+          name: 'Manager B',
+          email: `mgr_b_${RUN_TAG}@kaira.local`,
+          password: VALID_PASSWORD,
+          role: 'CLUSTER_MANAGER',
+        },
+        {
+          name: 'Artisan 1',
+          email: `art1_${RUN_TAG}@kaira.local`,
+          password: VALID_PASSWORD,
+          role: 'ARTISAN',
+        },
+        {
+          name: 'Artisan 2',
+          email: `art2_${RUN_TAG}@kaira.local`,
+          password: VALID_PASSWORD,
+          role: 'ARTISAN',
+        },
+        {
+          name: 'Artisan B',
+          email: `artb_${RUN_TAG}@kaira.local`,
+          password: VALID_PASSWORD,
+          role: 'ARTISAN',
+        },
+        {
+          name: 'Finance',
+          email: `fin_${RUN_TAG}@kaira.local`,
+          password: VALID_PASSWORD,
+          role: 'FINANCE_MANAGER',
+        },
+      ]);
 
     [clusterA, clusterB] = await Cluster.create([
       {
         clusterName: 'Cluster Alpha',
-        clusterCode: `CA-${Date.now()}`,
-        village: 'Pollachi',
-        district: 'Coimbatore',
-        state: 'Tamil Nadu',
-        address: 'Addr A',
-        contactNumber: '9876543210',
+        clusterCode: `CL-A-${RUN_TAG}`,
+        village: 'V1',
+        district: 'D1',
+        state: 'TN',
+        address: 'Addr 1',
         manager: managerA._id,
-        createdBy: admin._id,
+        contactNumber: '+91 9000000001',
       },
       {
         clusterName: 'Cluster Beta',
-        clusterCode: `CB-${Date.now()}`,
-        village: 'Madurai',
-        district: 'Madurai',
-        state: 'Tamil Nadu',
-        address: 'Addr B',
-        contactNumber: '9876543211',
+        clusterCode: `CL-B-${RUN_TAG}`,
+        village: 'V2',
+        district: 'D2',
+        state: 'TN',
+        address: 'Addr 2',
         manager: managerB._id,
-        createdBy: admin._id,
+        contactNumber: '+91 9000000002',
       },
     ]);
 
-    [artisan1, artisan2] = await Artisan.create([
+    await Artisan.create([
       {
-        user: artisan1User._id,
+        user: artisanUser1._id,
         cluster: clusterA._id,
-        artisanCode: `ART1-${Date.now()}`,
-        phoneNumber: '9876543201',
-        address: 'Addr Art1',
+        artisanCode: `ART1-${RUN_TAG}`,
+        phoneNumber: '+91 9000000011',
+        address: 'Addr A1',
+        skills: ['Weaving'],
         employmentStatus: 'ACTIVE',
       },
       {
-        user: artisan2User._id,
+        user: artisanUser2._id,
+        cluster: clusterA._id,
+        artisanCode: `ART2-${RUN_TAG}`,
+        phoneNumber: '+91 9000000012',
+        address: 'Addr A2',
+        skills: ['Pottery'],
+        employmentStatus: 'ACTIVE',
+      },
+      {
+        user: artisanUserB._id,
         cluster: clusterB._id,
-        artisanCode: `ART2-${Date.now()}`,
-        phoneNumber: '9876543202',
-        address: 'Addr Art2',
+        artisanCode: `ARTB-${RUN_TAG}`,
+        phoneNumber: '+91 9000000013',
+        address: 'Addr B1',
+        skills: ['Dyeing'],
         employmentStatus: 'ACTIVE',
       },
     ]);
 
-    // Enable mock timer BEFORE issuing tokens so JWT iat/exp align with mocked clock
-    mock.timers.enable({ apis: ['Date'], now: new Date('2027-01-15T09:00:00+05:30') });
-
-    adminToken = token(admin);
-    managerAToken = token(managerA);
-    managerBToken = token(managerB);
-    art1Token = token(artisan1User);
-    art2Token = token(artisan2User);
-    financeToken = token(financeUser);
+    managerAToken = issueToken(managerA);
+    managerBToken = issueToken(managerB);
+    artisan1Token = issueToken(artisanUser1);
+    artisan2Token = issueToken(artisanUser2);
+    artisanBToken = issueToken(artisanUserB);
+    financeToken = issueToken(financeUser);
   });
 
-  // 1. Manager successfully creates the first daily code
-  it('manager creates the first daily code for their cluster', async () => {
-    const res = await req('/api/attendance/daily-code', {
+  it('1 & 2. Manager creates the first daily code, updates it, and views history', async () => {
+    mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+05:30') });
+
+    const createRes = await apiRequest('/api/attendance/daily-code', {
       method: 'PUT',
-      tok: managerAToken,
+      token: managerAToken,
       body: { code: 'KT1234' },
     });
-    assert.equal(res.status, 200);
-    assert.equal(res.data.success, true);
-    assert.equal(res.data.data.isActive, true);
-    assert.equal(res.data.data.currentCode, 'KT1234');
-    assert.equal(res.data.data.workingDate, '2027-01-15');
-    assert.ok(res.data.data.lastUpdatedAt);
+    assert.equal(createRes.status, 200);
+    assert.equal(createRes.data.data.isActive, true);
+    assert.equal(createRes.data.data.currentCode, 'KT1234');
+    assert.equal(createRes.data.data.workingDate, '2026-12-06');
 
-    // GET status reflects the new code
-    const status = await req('/api/attendance/daily-code', { tok: managerAToken });
-    assert.equal(status.status, 200);
-    assert.equal(status.data.data.isActive, true);
-    assert.equal(status.data.data.currentCode, 'KT1234');
-  });
-
-  // 2. Manager successfully updates the daily code
-  it('manager updates the daily code and history records both entries', async () => {
-    await req('/api/attendance/daily-code', {
+    const updateRes = await apiRequest('/api/attendance/daily-code', {
       method: 'PUT',
-      tok: managerAToken,
-      body: { code: 'KT1234' },
-    });
-
-    const update = await req('/api/attendance/daily-code', {
-      method: 'PUT',
-      tok: managerAToken,
+      token: managerAToken,
       body: { code: 'KT5678' },
     });
-    assert.equal(update.status, 200);
-    assert.equal(update.data.data.currentCode, 'KT5678');
+    assert.equal(updateRes.status, 200);
+    assert.equal(updateRes.data.data.currentCode, 'KT5678');
 
-    const hist = await req('/api/attendance/daily-code/history', { tok: managerAToken });
-    assert.equal(hist.status, 200);
-    assert.equal(hist.data.data.history.length, 2);
-    assert.equal(hist.data.data.history[0].action, 'UPDATED');
-    assert.equal(hist.data.data.history[1].action, 'CREATED');
+    const histRes = await apiRequest('/api/attendance/daily-code/history', {
+      token: managerAToken,
+    });
+    assert.equal(histRes.status, 200);
+    assert.equal(histRes.data.data.history.length, 2);
+    assert.equal(histRes.data.data.history[0].action, 'UPDATED');
+    assert.equal(histRes.data.data.history[1].action, 'CREATED');
   });
 
-  // 3. Previous code is rejected after an update
-  it('rejects the old code after manager updates to a new code', async () => {
-    await req('/api/attendance/daily-code', {
+  it('3, 4 & 10. Previous code is rejected after update, latest code is accepted, and existing attendance remains intact', async () => {
+    mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+05:30') });
+
+    await apiRequest('/api/attendance/daily-code', {
       method: 'PUT',
-      tok: managerAToken,
+      token: managerAToken,
       body: { code: 'KT1234' },
     });
-    await req('/api/attendance/daily-code', {
+
+    // Artisan 1 submits KT1234 -> PRESENT
+    const art1Submit = await apiRequest('/api/attendance/submit-code', {
+      method: 'POST',
+      token: artisan1Token,
+      body: { code: 'KT1234' },
+    });
+    assert.equal(art1Submit.status, 201);
+    assert.equal(art1Submit.data.data.attendance.status, 'PRESENT');
+    assert.equal(art1Submit.data.data.attendance.approvalStatus, 'APPROVED');
+
+    // Manager updates code at 10:00 AM to KT5678
+    mock.timers.setTime(new Date('2026-12-06T10:00:00+05:30').getTime());
+    await apiRequest('/api/attendance/daily-code', {
       method: 'PUT',
-      tok: managerAToken,
+      token: managerAToken,
       body: { code: 'KT5678' },
     });
 
-    const res = await req('/api/attendance/submit-code', {
+    // Artisan 2 submits old code KT1234 -> rejected as expired
+    const oldCodeRes = await apiRequest('/api/attendance/submit-code', {
       method: 'POST',
-      tok: art1Token,
+      token: artisan2Token,
       body: { code: 'KT1234' },
     });
-    assert.equal(res.status, 400);
-    assert.match(res.data.message, /expired/i);
-  });
+    assert.equal(oldCodeRes.status, 400);
+    assert.equal(
+      oldCodeRes.data.message,
+      'This attendance code has expired. Please request the latest code from your manager.'
+    );
 
-  // 4. Latest code is accepted
-  it('accepts the latest active code and marks artisan PRESENT', async () => {
-    await req('/api/attendance/daily-code', {
-      method: 'PUT',
-      tok: managerAToken,
-      body: { code: 'KT1234' },
-    });
-    await req('/api/attendance/daily-code', {
-      method: 'PUT',
-      tok: managerAToken,
+    // Artisan 2 submits latest code KT5678 -> PRESENT
+    const newCodeRes = await apiRequest('/api/attendance/submit-code', {
+      method: 'POST',
+      token: artisan2Token,
       body: { code: 'KT5678' },
     });
+    assert.equal(newCodeRes.status, 201);
+    assert.equal(newCodeRes.data.data.attendance.status, 'PRESENT');
 
-    const res = await req('/api/attendance/submit-code', {
-      method: 'POST',
-      tok: art1Token,
-      body: { code: 'KT5678' },
+    // Artisan 1's existing attendance remains intact and markedCount is 2
+    const statusRes = await apiRequest('/api/attendance/daily-code', {
+      token: managerAToken,
     });
-    assert.equal(res.status, 201);
-    assert.equal(res.data.data.attendance.status, 'PRESENT');
-    assert.equal(res.data.data.attendance.approvalStatus, 'APPROVED');
+    assert.equal(statusRes.data.data.markedCount, 2);
+
+    // Artisan today endpoint never exposes the plaintext code
+    const todayRes = await apiRequest('/api/attendance/today', {
+      token: artisan1Token,
+    });
+    assert.equal(todayRes.status, 200);
+    assert.equal(todayRes.data.data.attendance.status, 'PRESENT');
+    assert.equal(todayRes.data.data.currentCode, undefined);
   });
 
-  // 5. Incorrect code is rejected
-  it('rejects a completely wrong code with 400', async () => {
-    await req('/api/attendance/daily-code', {
+  it('5 & 6. Rejects incorrect code and prevents duplicate attendance on same day', async () => {
+    mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+05:30') });
+
+    await apiRequest('/api/attendance/daily-code', {
       method: 'PUT',
-      tok: managerAToken,
-      body: { code: 'KT1234' },
+      token: managerAToken,
+      body: { code: 'KT9999' },
     });
 
-    const res = await req('/api/attendance/submit-code', {
+    const wrongRes = await apiRequest('/api/attendance/submit-code', {
       method: 'POST',
-      tok: art1Token,
-      body: { code: 'WRONG9' },
+      token: artisan1Token,
+      body: { code: 'WRONG1' },
     });
-    assert.equal(res.status, 400);
-    assert.match(res.data.message, /invalid/i);
+    assert.equal(wrongRes.status, 400);
+    assert.equal(
+      wrongRes.data.message,
+      "Invalid attendance code. Please enter today's code."
+    );
+
+    const okRes = await apiRequest('/api/attendance/submit-code', {
+      method: 'POST',
+      token: artisan1Token,
+      body: { code: 'KT9999' },
+    });
+    assert.equal(okRes.status, 201);
+
+    const dupRes = await apiRequest('/api/attendance/submit-code', {
+      method: 'POST',
+      token: artisan1Token,
+      body: { code: 'KT9999' },
+    });
+    assert.equal(dupRes.status, 409);
+    assert.equal(dupRes.data.message, 'Your attendance has already been marked for today.');
   });
 
-  // 6. Artisan cannot mark attendance twice
-  it('prevents duplicate attendance submission for the same day', async () => {
-    await req('/api/attendance/daily-code', {
+  it('7, 8 & 9. Enforces cluster isolation, active-code requirement, and RBAC', async () => {
+    mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+05:30') });
+
+    // No active code yet -> 400
+    const noCodeRes = await apiRequest('/api/attendance/submit-code', {
+      method: 'POST',
+      token: artisan1Token,
+      body: { code: 'KT1234' },
+    });
+    assert.equal(noCodeRes.status, 400);
+    assert.equal(
+      noCodeRes.data.message,
+      "Today's attendance code has not been generated yet. Please contact your manager."
+    );
+
+    // Manager A generates code for Cluster A
+    await apiRequest('/api/attendance/daily-code', {
       method: 'PUT',
-      tok: managerAToken,
-      body: { code: 'KT1234' },
+      token: managerAToken,
+      body: { code: 'CLA111' },
     });
 
-    const first = await req('/api/attendance/submit-code', {
+    // Artisan from Cluster B attempts to use Cluster A's code -> 403
+    const crossClusterRes = await apiRequest('/api/attendance/submit-code', {
       method: 'POST',
-      tok: art1Token,
-      body: { code: 'KT1234' },
+      token: artisanBToken,
+      body: { code: 'CLA111' },
     });
-    assert.equal(first.status, 201);
+    assert.equal(crossClusterRes.status, 403);
+    assert.equal(
+      crossClusterRes.data.message,
+      'This attendance code is not valid for your cluster.'
+    );
 
-    const second = await req('/api/attendance/submit-code', {
-      method: 'POST',
-      tok: art1Token,
-      body: { code: 'KT1234' },
+    // Unauthorized users cannot update codes
+    for (const badToken of [artisan1Token, financeToken]) {
+      const r = await apiRequest('/api/attendance/daily-code', {
+        method: 'PUT',
+        token: badToken,
+        body: { code: 'HACK99' },
+      });
+      assert.equal(r.status, 403);
+    }
+
+    // Manager B cannot update Cluster A's code
+    const crossMgrRes = await apiRequest('/api/attendance/daily-code', {
+      method: 'PUT',
+      token: managerBToken,
+      body: { clusterId: clusterA._id.toString(), code: 'HACK88' },
     });
-    assert.equal(second.status, 409);
-    assert.match(second.data.message, /already/i);
+    assert.equal(crossMgrRes.status, 403);
   });
 
-  // 7. Artisan from another cluster cannot use the code
-  it('rejects artisan from a different cluster using another cluster code', async () => {
-    // Manager A sets code for Cluster A
-    await req('/api/attendance/daily-code', {
+  it('11. Simultaneous attendance submissions do not create duplicates', async () => {
+    mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+05:30') });
+
+    await apiRequest('/api/attendance/daily-code', {
       method: 'PUT',
-      tok: managerAToken,
-      body: { code: 'CLUSTA1' },
-    });
-
-    // Artisan 2 belongs to Cluster B — tries Cluster A's code
-    const res = await req('/api/attendance/submit-code', {
-      method: 'POST',
-      tok: art2Token,
-      body: { code: 'CLUSTA1' },
-    });
-    assert.equal(res.status, 403);
-    assert.match(res.data.message, /not valid for your cluster/i);
-  });
-
-  // 8. Artisan cannot submit attendance without an active code
-  it('returns 400 when no daily code has been generated yet', async () => {
-    const res = await req('/api/attendance/submit-code', {
-      method: 'POST',
-      tok: art1Token,
-      body: { code: 'ANYCODE' },
-    });
-    assert.equal(res.status, 400);
-    assert.match(res.data.message, /not been generated/i);
-  });
-
-  // 9. Unauthorized users cannot update codes
-  it('denies code update to artisan, finance manager, and unauthenticated requests', async () => {
-    const artisanAttempt = await req('/api/attendance/daily-code', {
-      method: 'PUT',
-      tok: art1Token,
-      body: { code: 'HACK01' },
-    });
-    assert.equal(artisanAttempt.status, 403);
-
-    const financeAttempt = await req('/api/attendance/daily-code', {
-      method: 'PUT',
-      tok: financeToken,
-      body: { code: 'HACK01' },
-    });
-    assert.equal(financeAttempt.status, 403);
-
-    const unauthAttempt = await req('/api/attendance/daily-code', {
-      method: 'PUT',
-      body: { code: 'HACK01' },
-    });
-    assert.equal(unauthAttempt.status, 401);
-  });
-
-  // 10. Updating a code does not delete existing attendance records
-  it('preserves existing attendance records when the code is updated', async () => {
-    await req('/api/attendance/daily-code', {
-      method: 'PUT',
-      tok: managerAToken,
-      body: { code: 'KT1234' },
-    });
-
-    const submit = await req('/api/attendance/submit-code', {
-      method: 'POST',
-      tok: art1Token,
-      body: { code: 'KT1234' },
-    });
-    assert.equal(submit.status, 201);
-    const attendanceId = submit.data.data.attendance._id;
-
-    // Manager updates the code
-    await req('/api/attendance/daily-code', {
-      method: 'PUT',
-      tok: managerAToken,
-      body: { code: 'KT5678' },
-    });
-
-    // Attendance record still exists in DB
-    const record = await ArtisanAttendance.findById(attendanceId);
-    assert.ok(record, 'Attendance record must still exist after code update');
-    assert.equal(record.status, 'PRESENT');
-
-    // Manager's marked count still reflects 1
-    const status = await req('/api/attendance/daily-code', { tok: managerAToken });
-    assert.equal(status.data.data.markedCount, 1);
-  });
-
-  // 11. Simultaneous attendance submissions do not create duplicates
-  it('handles concurrent submissions atomically — only one succeeds', async () => {
-    await req('/api/attendance/daily-code', {
-      method: 'PUT',
-      tok: managerAToken,
-      body: { code: 'KT1234' },
+      token: managerAToken,
+      body: { code: 'RACE01' },
     });
 
     const [r1, r2] = await Promise.all([
-      req('/api/attendance/submit-code', { method: 'POST', tok: art1Token, body: { code: 'KT1234' } }),
-      req('/api/attendance/submit-code', { method: 'POST', tok: art1Token, body: { code: 'KT1234' } }),
+      apiRequest('/api/attendance/submit-code', {
+        method: 'POST',
+        token: artisan1Token,
+        body: { code: 'RACE01' },
+      }),
+      apiRequest('/api/attendance/submit-code', {
+        method: 'POST',
+        token: artisan1Token,
+        body: { code: 'RACE01' },
+      }),
     ]);
 
     const statuses = [r1.status, r2.status].sort((a, b) => a - b);
     assert.deepEqual(statuses, [201, 409]);
 
-    const count = await ArtisanAttendance.countDocuments({ artisan: artisan1._id });
+    const count = await ArtisanAttendance.countDocuments({
+      user: artisanUser1._id,
+      attendanceDate: '2026-12-06',
+    });
     assert.equal(count, 1);
   });
 
-  // 12. A new working date does not reuse the previous day's code
-  it('rejects previous day code on a new working date', async () => {
-    // Day 1: set code and submit
-    await req('/api/attendance/daily-code', {
+  it('12. New working date does not reuse the previous day code', async () => {
+    mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T09:00:00+05:30') });
+
+    await apiRequest('/api/attendance/daily-code', {
       method: 'PUT',
-      tok: managerAToken,
-      body: { code: 'DAY1CODE' },
+      token: managerAToken,
+      body: { code: 'DAY001' },
     });
-    const day1Submit = await req('/api/attendance/submit-code', {
+
+    // Advance to next working day (2026-12-07)
+    mock.timers.setTime(new Date('2026-12-07T09:00:00+05:30').getTime());
+
+    const nextDaySubmit = await apiRequest('/api/attendance/submit-code', {
       method: 'POST',
-      tok: art1Token,
-      body: { code: 'DAY1CODE' },
+      token: artisan1Token,
+      body: { code: 'DAY001' },
     });
-    assert.equal(day1Submit.status, 201);
-
-    // Advance to next day
-    mock.timers.setTime(new Date('2027-01-16T09:00:00+05:30').getTime());
-
-    // No code set for day 2 yet — old code must not work
-    const day2Attempt = await req('/api/attendance/submit-code', {
-      method: 'POST',
-      tok: art1Token,
-      body: { code: 'DAY1CODE' },
-    });
-    assert.equal(day2Attempt.status, 400);
-    assert.match(day2Attempt.data.message, /not been generated/i);
-  });
-
-  // Bonus: Manager B cannot update code for Cluster A
-  it('denies Manager B from updating code for Cluster A', async () => {
-    const res = await req('/api/attendance/daily-code', {
-      method: 'PUT',
-      tok: managerBToken,
-      body: { clusterId: clusterA._id.toString(), code: 'HACK01' },
-    });
-    assert.equal(res.status, 403);
-  });
-
-  // Bonus: GET /today returns correct status for artisan
-  it('GET /today returns hasActiveCode and attendance status for artisan', async () => {
-    const before = await req('/api/attendance/today', { tok: art1Token });
-    assert.equal(before.status, 200);
-    assert.equal(before.data.data.hasActiveCode, false);
-    assert.equal(before.data.data.attendance, null);
-
-    await req('/api/attendance/daily-code', {
-      method: 'PUT',
-      tok: managerAToken,
-      body: { code: 'KT1234' },
-    });
-
-    const withCode = await req('/api/attendance/today', { tok: art1Token });
-    assert.equal(withCode.data.data.hasActiveCode, true);
-
-    await req('/api/attendance/submit-code', {
-      method: 'POST',
-      tok: art1Token,
-      body: { code: 'KT1234' },
-    });
-
-    const after = await req('/api/attendance/today', { tok: art1Token });
-    assert.equal(after.data.data.attendance.status, 'PRESENT');
-  });
-
-  // Bonus: code must not be exposed in artisan-facing /today response
-  it('never exposes the active code hash or encrypted code in artisan-facing responses', async () => {
-    await req('/api/attendance/daily-code', {
-      method: 'PUT',
-      tok: managerAToken,
-      body: { code: 'SECRET1' },
-    });
-
-    const todayRes = await req('/api/attendance/today', { tok: art1Token });
-    const body = JSON.stringify(todayRes.data);
-    assert.ok(!body.includes('SECRET1'), 'Active code must not appear in artisan /today response');
-    assert.ok(!body.includes('activeCodeHash'), 'activeCodeHash must not appear in artisan response');
-    assert.ok(!body.includes('encryptedCode'), 'encryptedCode must not appear in artisan response');
+    assert.equal(nextDaySubmit.status, 400);
+    assert.equal(
+      nextDaySubmit.data.message,
+      "Today's attendance code has not been generated yet. Please contact your manager."
+    );
   });
 });

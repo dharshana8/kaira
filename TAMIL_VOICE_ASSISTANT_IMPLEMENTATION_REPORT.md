@@ -218,15 +218,15 @@ Bot:  → Calls recordBatchProgress({ goodQuantityDelta: 20, ... })
 
 ## 10. TTS Details
 
-**Primary:** Google Cloud TTS REST API  
+**Primary:** Google Cloud TTS REST API (if `GOOGLE_TTS_API_KEY` is set)  
 - Endpoint: `https://texttospeech.googleapis.com/v1/text:synthesize`
 - Voice: `ta-IN`, `FEMALE`, MP3 output, speaking rate 0.9
-- Requires `GOOGLE_TTS_API_KEY` in `backend/.env`
 
-**Fallback (automatic):** Browser Web Speech API (`SpeechSynthesis`)  
-- Used when: `GOOGLE_TTS_API_KEY` is blank, or the API call fails
-- Language: `ta-IN` / `en-IN` depending on mode
-- Speaking rate: 0.9
+**Secondary (automatic, zero-key):** Microsoft Edge Neural TTS (`msedge-tts`)  
+- Voices: `ta-IN-PallaviNeural` (Tamil) and `en-IN-NeerjaNeural` (Indian English), `-8%` rate, 24kHz MP3
+- Requires **no API key and no billing** — active automatically whenever `GOOGLE_TTS_API_KEY` is blank
+
+**Client Fallback (automatic if offline):** ResponsiveVoice CDN / Browser Web Speech API (`SpeechSynthesis`)
 
 ---
 
@@ -258,13 +258,13 @@ Bot:  → Calls recordBatchProgress({ goodQuantityDelta: 20, ... })
 
 2. **Regional Tamil dialect variations** may not be recognized correctly by the browser STT engine. Users can always use manual text input as fallback.
 
-3. **Google TTS not active by default** — the `GOOGLE_TTS_API_KEY` env var is blank in the default `.env`. Without it, the browser's built-in TTS voice is used, which may sound robotic or use a Hindi accent for Tamil text. To activate Google TTS: add your key to `backend/.env` as `GOOGLE_TTS_API_KEY=<your key>`.
+3. **Google TTS optional** — when `GOOGLE_TTS_API_KEY` is blank in `.env`, the backend automatically uses free Microsoft Edge Neural TTS (`ta-IN-PallaviNeural` / `en-IN-NeerjaNeural`) with no API key or billing required, and falls back to browser speech synthesis if offline.
 
 4. **Noisy environments** will degrade STT accuracy. The system asks users to repeat when digits are unclear and validates code length before submission.
 
 5. **QC workflow for ARTISAN role** — artisans cannot access QC endpoints by design. The voice assistant correctly denies this and explains in Tamil.
 
-6. **Inventory material request** — the voice service currently reads inventory stock levels. Creating a material request (purchase order draft) is not wired to voice yet, as it requires SUPER_ADMIN or CLUSTER_MANAGER access; ARTISANs would need to contact their manager.
+6. **Inventory material request** — wired to `MATERIAL_REQUEST` intent (`SUPER_ADMIN` / `CLUSTER_MANAGER` only); fetches low-stock procurement suggestions and confirms before creating a `DRAFT` Purchase Order via `createPurchaseOrder()`. ARTISANs are informed that manager approval is required.
 
 7. **Attendance code re-entry limit** — the existing rate limiter (20 failed attempts per 10 minutes) applies to voice submissions equally. The voice assistant informs the user if the limit is reached.
 

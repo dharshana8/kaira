@@ -94,17 +94,51 @@ async function speakText(text, lang = 'ta-IN', onDone) {
   return fallbackSpeak(text, lang, onDone)
 }
 
+// ─── ResponsiveVoice helper ───────────────────────────────────────────────────
+// ResponsiveVoice is loaded via CDN in index.html and supports Tamil natively.
+// Voice names: 'Tamil Female', 'Tamil Male', 'UK English Female', etc.
+
+function rvSpeak(text, lang, onDone) {
+  const rv = window.responsiveVoice
+  if (!rv) return false
+  const voiceName = lang === 'ta-IN' || lang === 'ta' ? 'Tamil Female' : 'UK English Female'
+  rv.cancel()
+  rv.speak(text, voiceName, {
+    rate: 0.9,
+    pitch: 1,
+    volume: 1,
+    onend: () => onDone?.(),
+    onerror: () => onDone?.(),
+  })
+  return true
+}
+
 function fallbackSpeak(text, lang, onDone) {
+  // Try ResponsiveVoice first (Tamil support)
+  if (rvSpeak(text, lang, onDone)) return null
+
+  // Browser Web Speech API fallback
   if (!window.speechSynthesis) { onDone?.(); return null }
   window.speechSynthesis.cancel()
-  const utt = new SpeechSynthesisUtterance(text)
-  utt.lang = lang
-  utt.rate = 0.9
-  utt.pitch = 1.0
-  utt.onend = () => onDone?.()
-  utt.onerror = () => onDone?.()
-  window.speechSynthesis.speak(utt)
-  return utt
+
+  const doSpeak = () => {
+    const utt = new SpeechSynthesisUtterance(text)
+    const voices = window.speechSynthesis.getVoices()
+    const voice = voices.find(v => v.lang === lang) ||
+                  voices.find(v => v.lang.startsWith(lang.split('-')[0])) ||
+                  voices.find(v => v.lang.startsWith('en')) ||
+                  voices[0]
+    if (voice) { utt.voice = voice; utt.lang = voice.lang } else { utt.lang = lang }
+    utt.rate = 0.88; utt.pitch = 1.05; utt.volume = 1
+    utt.onend = () => onDone?.()
+    utt.onerror = () => onDone?.()
+    window.speechSynthesis.speak(utt)
+  }
+
+  if (window.speechSynthesis.getVoices().length > 0) { doSpeak(); return null }
+  window.speechSynthesis.onvoiceschanged = () => { window.speechSynthesis.onvoiceschanged = null; doSpeak() }
+  window.speechSynthesis.getVoices()
+  return null
 }
 
 // ─── Main Component ───────────────────────────────────────────────────────────
@@ -176,7 +210,7 @@ export default function VoiceAssistant() {
     const rec = new SpeechRecognition()
     rec.lang = lang === 'ta' ? 'ta-IN' : 'en-IN'
     rec.interimResults = true
-    rec.maxAlternatives = 3
+    rec.maxAlternatives = 5
     rec.continuous = false
 
     rec.onstart = () => {
@@ -187,8 +221,9 @@ export default function VoiceAssistant() {
 
     rec.onresult = (evt) => {
       const results = Array.from(evt.results)
+      // Use best alternative from latest result
       const interim = results
-        .map((r) => r[0].transcript)
+        .map((r) => Array.from({ length: r.length }, (_, i) => r[i].transcript).join(' '))
         .join(' ')
       setTranscript(interim)
       transcriptRef.current = interim
@@ -524,24 +559,36 @@ export default function VoiceAssistant() {
 
 const QUICK_ACTIONS = {
   ta: [
+    { label: '🟢 உள்நுழை', text: 'check in' },
+    { label: '🔴 வெளியேறு', text: 'check out' },
+    { label: '☕ Break', text: 'break எடுக்கிறேன்' },
     { label: '📋 வருகை', text: 'வருகை பதிவு செய்' },
     { label: '💰 சம்பளம்', text: 'என் சம்பளம் எவ்வளவு' },
     { label: '🔨 வேலை', text: 'என் வேலை என்ன' },
-    { label: '📦 பொருட்கள்', text: 'பொருட்கள் எவ்வளவு இருக்கிறது' },
     { label: '✋ ரத்து', text: 'வேண்டாம்' },
   ],
   en: [
+    { label: '🟢 Check In', text: 'check in' },
+    { label: '🔴 Check Out', text: 'check out' },
+    { label: '☕ Break', text: 'start break' },
     { label: '📋 Attendance', text: 'mark my attendance' },
     { label: '💰 Salary', text: 'check my salary' },
     { label: '🔨 Work', text: 'check my work' },
-    { label: '📦 Stock', text: 'check inventory' },
     { label: '✋ Cancel', text: 'cancel' },
   ],
 }
 
 const ACTION_LABELS = {
   ATTENDANCE_SUBMITTED: 'வருகை பதிவு செய்யப்பட்டது',
+  CHECKED_IN: 'உள்நுழைந்தீர்கள்',
+  CHECKED_OUT: 'வெளியேறினீர்கள்',
+  BREAK_STARTED: 'Break தொடங்கியது',
+  BREAK_ENDED: 'Break முடிந்தது',
   PROGRESS_RECORDED: 'முன்னேற்றம் பதிவு செய்யப்பட்டது',
+  QC_INSPECTION_RECORDED: 'QC ஆய்வு பதிவு செய்யப்பட்டது',
+  CORRECTION_SUBMITTED: 'திருத்த கோரிக்கை அனுப்பப்பட்டது',
+  TASK_UPDATED: 'பணி நிலை மாற்றப்பட்டது',
+  MATERIAL_REQUEST_CREATED: 'பொருள் கோரிக்கை உருவாக்கப்பட்டது',
 }
 
 // ─── Icons ────────────────────────────────────────────────────────────────────

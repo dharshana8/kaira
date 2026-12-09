@@ -162,9 +162,11 @@ The React + Vite frontend implements the **authentication flow**, **Mosaic Lite-
 
 ---
 
-## 3. Notes / Limitations
+## 3. Additional Integrations & Limitations
 
-- **AI Copilot**: Configure `GEMINI_API_KEY` to enable natural-language answers; verified insight summaries remain available without a Gemini key.
+- **Tamil/English Voice Assistant (`/api/voice`)**: Stateless voice workflows cover attendance, production, payments, QC, inventory, and low-stock procurement requests. The global assistant UI is in `client/src/components/VoiceAssistant.jsx`; speech output uses browser TTS.
+- **Procurement Suggestions (`/api/inventory/procurement-suggestions`)**: Low-stock reorder suggestions appear in Procurement and can be used to draft a purchase order. Verify the selected cluster and supplier pricing before submitting.
+- **AI Copilot**: Configure `GEMINI_API_KEY` in the backend environment to enable natural-language answers; verified insight summaries remain available without a Gemini key. The default model is `gemini-3.5-flash-lite`.
 - **ML Insights**: Configure `ML_SERVICE_URL` and start the private FastAPI service; short or sparse histories return explicit insufficient-data results.
 
 ---
