@@ -8,8 +8,11 @@ import { validateEnv } from '../src/config/env.js';
 import { errorHandler, notFoundHandler } from '../src/middleware/error.middleware.js';
 import { AppError } from '../src/utils/appError.js';
 
+// Always use a local test database URI.
+// Never pick up the production MONGODB_URI (which may point to Atlas).
+// Set TEST_MONGODB_URI env var to override in CI.
 const TEST_MONGODB_URI =
-  process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/kottravai_test';
+  process.env.TEST_MONGODB_URI || 'mongodb://127.0.0.1:27017/kottravai_test';
 
 async function startTestServer(app) {
   const server = http.createServer(app);

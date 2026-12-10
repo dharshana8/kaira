@@ -283,9 +283,13 @@ export default function VoiceAssistant() {
 
     try {
       if (mode === 'copilot') {
-        const { data } = await api.post('/copilot/ask', {
-          prompt: text.trim(),
-          language: lang,
+        const question =
+          lang === 'ta'
+            ? `${text.trim()} (Please respond in Tamil / தமிழில் பதிலளிக்கவும்)`
+            : text.trim()
+        const { data } = await api.post('/copilot/chat', {
+          question,
+          history: [],
         })
         const answer = data?.data?.answer
         if (!answer) throw new Error('Invalid response from AI Copilot.')
