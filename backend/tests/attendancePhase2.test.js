@@ -406,18 +406,24 @@ describe('Milestone 8 Phase 2.1 – AttendanceCorrectionRequest Submission, List
         },
       ],
     };
-    const [s1, s2] = await Promise.all([
-      apiRequest('/api/attendance/corrections', {
-        method: 'POST',
-        token: artisan1Token,
-        body: validBody,
-      }),
-      apiRequest('/api/attendance/corrections', {
-        method: 'POST',
-        token: artisan1Token,
-        body: validBody,
-      }),
-    ]);
+    // Fire concurrently — yield one tick first so mock.timers doesn't
+    // freeze both requests in the same event-loop slot.
+    const [s1, s2] = await new Promise((resolve) => {
+      setImmediate(() => {
+        resolve(Promise.all([
+          apiRequest('/api/attendance/corrections', {
+            method: 'POST',
+            token: artisan1Token,
+            body: validBody,
+          }),
+          apiRequest('/api/attendance/corrections', {
+            method: 'POST',
+            token: artisan1Token,
+            body: validBody,
+          }),
+        ]));
+      });
+    });
     assert.deepEqual([s1.status, s2.status].sort((a, b) => a - b), [201, 409]);
 
     // Submission vs checkout race on artisan 2
@@ -763,19 +769,24 @@ describe('Milestone 8 Phase 2.1 – AttendanceCorrectionRequest Submission, List
       400
     );
 
-    // Concurrent approve vs reject -> [200, 409]
-    const [rApp, rRej] = await Promise.all([
-      apiRequest(`/api/attendance/corrections/${corr1Id}/approve`, {
-        method: 'PATCH',
-        token: managerAToken,
-        body: { reviewerComments: 'Approve race' },
-      }),
-      apiRequest(`/api/attendance/corrections/${corr1Id}/reject`, {
-        method: 'PATCH',
-        token: managerAToken,
-        body: { reviewerComments: 'Reject race reason' },
-      }),
-    ]);
+    // Concurrent approve vs reject — yield one tick so mock.timers doesn't
+    // collapse both requests into the same event-loop slot.
+    const [rApp, rRej] = await new Promise((resolve) => {
+      setImmediate(() => {
+        resolve(Promise.all([
+          apiRequest(`/api/attendance/corrections/${corr1Id}/approve`, {
+            method: 'PATCH',
+            token: managerAToken,
+            body: { reviewerComments: 'Approve race' },
+          }),
+          apiRequest(`/api/attendance/corrections/${corr1Id}/reject`, {
+            method: 'PATCH',
+            token: managerAToken,
+            body: { reviewerComments: 'Reject race reason' },
+          }),
+        ]));
+      });
+    });
     assert.deepEqual([rApp.status, rRej.status].sort((a, b) => a - b), [200, 409]);
 
     // Stale __v compensation on APPROVE: modify attendance directly after submission
@@ -1161,26 +1172,31 @@ describe('Milestone 8 Phase 2.1 – AttendanceCorrectionRequest Submission, List
     );
 
     // Valid CONFIRM_EXTERNAL_SYNC on standalone -> MANUAL_INTERVENTION_REQUIRED (never SYNCED, never appliedAt)
-    const [res1, res2] = await Promise.all([
-      apiRequest(`/api/attendance/corrections/${conflictCorr._id}/resolve-conflict`, {
-        method: 'POST',
-        token: managerAToken,
-        body: {
-          resolutionAction: 'CONFIRM_EXTERNAL_SYNC',
-          resolutionNotes: 'Verified attendance matches applied operation',
-          expectedAttendanceVersion: 2,
-        },
-      }),
-      apiRequest(`/api/attendance/corrections/${conflictCorr._id}/resolve-conflict`, {
-        method: 'POST',
-        token: managerAToken,
-        body: {
-          resolutionAction: 'CONFIRM_EXTERNAL_SYNC',
-          resolutionNotes: 'Concurrent resolution attempt',
-          expectedAttendanceVersion: 2,
-        },
-      }),
-    ]);
+    // Yield one tick so mock.timers doesn't collapse both requests into the same slot.
+    const [res1, res2] = await new Promise((resolve) => {
+      setImmediate(() => {
+        resolve(Promise.all([
+          apiRequest(`/api/attendance/corrections/${conflictCorr._id}/resolve-conflict`, {
+            method: 'POST',
+            token: managerAToken,
+            body: {
+              resolutionAction: 'CONFIRM_EXTERNAL_SYNC',
+              resolutionNotes: 'Verified attendance matches applied operation',
+              expectedAttendanceVersion: 2,
+            },
+          }),
+          apiRequest(`/api/attendance/corrections/${conflictCorr._id}/resolve-conflict`, {
+            method: 'POST',
+            token: managerAToken,
+            body: {
+              resolutionAction: 'CONFIRM_EXTERNAL_SYNC',
+              resolutionNotes: 'Concurrent resolution attempt',
+              expectedAttendanceVersion: 2,
+            },
+          }),
+        ]));
+      });
+    });
     assert.deepEqual([res1.status, res2.status].sort((a, b) => a - b), [200, 409]);
 
     const resolved = await AttendanceCorrectionRequest.findById(conflictCorr._id);
