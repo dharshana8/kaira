@@ -301,7 +301,13 @@ export default function AttendancePage() {
       setNotice(data?.message || 'Shift updated.')
       await Promise.all([loadData(), loadArtisanToday()])
     } catch (err) {
-      setError(extractErrorMessage(err, 'Shift action failed.'))
+      const msg = extractErrorMessage(err, 'Shift action failed.')
+      // Stuck open session — tell the user to check out first
+      if (msg.includes('earlier attendance session') || msg.includes('still open')) {
+        setError('An earlier session is still open. Please click "Check Out" in the Live Shift Console below to close it, then check in again.')
+      } else {
+        setError(msg)
+      }
     } finally {
       setShiftAction('')
     }
@@ -611,92 +617,26 @@ export default function AttendancePage() {
 
       {isArtisan && artisanProfile && artisanProfile.employmentStatus === 'ACTIVE' && (
         <div className="kt-card" style={{ marginBottom: 18 }}>
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: 12,
-              flexWrap: 'wrap',
-              marginBottom: 12,
-            }}
-          >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             <div>
-              <p className="kt-card-title" style={{ marginBottom: 2 }}>
-                Daily Attendance Submission
-              </p>
+              <p className="kt-card-title" style={{ marginBottom: 2 }}>Today&apos;s Attendance</p>
               <span className="kt-cell-sub">
-                Today&apos;s Date:{' '}
-                <strong className="kt-mono">{todayInfo?.workingDate || 'Today'}</strong> ·{' '}
-                {todayInfo?.cluster?.clusterName || artisanProfile.cluster?.clusterName || 'Cluster'}
+                <strong className="kt-mono">{todayInfo?.workingDate || new Date().toISOString().slice(0, 10)}</strong>
+                {' · '}{todayInfo?.cluster?.clusterName || artisanProfile.cluster?.clusterName || 'Cluster'}
               </span>
             </div>
-            <StatusBadge
-              value={todayInfo?.attendance?.status || 'NOT_MARKED'}
-            />
+            <StatusBadge value={todayInfo?.attendance?.status || 'NOT_MARKED'} />
           </div>
 
-          {todayInfo?.attendance ? (
-            <div
-              style={{
-                padding: '12px 14px',
-                borderRadius: 10,
-                border: '1px solid #b8d8c2',
-                background: '#eef8f1',
-                color: '#1b5e34',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 12,
-                flexWrap: 'wrap',
-              }}
-            >
-              <div>
-                <strong>Checked in for today!</strong>
-                <div className="kt-cell-sub" style={{ color: '#276740', marginTop: 4 }}>
-                  Check-in at {formatDateTime(todayInfo.attendance.checkInTime || todayInfo.attendance.createdAt)}
-                  {todayInfo.attendance.checkOutTime && (
-                    <> · Check-out at {formatDateTime(todayInfo.attendance.checkOutTime)}</>
-                  )}
-                </div>
+          {todayInfo?.attendance && (
+            <div style={{ marginTop: 12, padding: '10px 14px', borderRadius: 10, border: '1px solid #b8d8c2', background: '#eef8f1', color: '#1b5e34' }}>
+              <strong>Attendance marked for today</strong>
+              <div className="kt-cell-sub" style={{ color: '#276740', marginTop: 4 }}>
+                Check-in: {formatDateTime(todayInfo.attendance.checkInTime || todayInfo.attendance.createdAt)}
+                {todayInfo.attendance.checkOutTime && <> · Check-out: {formatDateTime(todayInfo.attendance.checkOutTime)}</>}
+                {todayInfo.attendance.netWorkedMinutes > 0 && <> · Net worked: {todayInfo.attendance.netWorkedMinutes}m</>}
               </div>
-              {(todayInfo.attendance.status === 'CHECKED_IN' || todayInfo.attendance.status === 'ON_BREAK') && (
-                <button
-                  type="button"
-                  className="kt-btn kt-btn-secondary"
-                  disabled={Boolean(shiftAction)}
-                  onClick={() => handleShiftAction('check-out', {})}
-                >
-                  Check Out
-                </button>
-              )}
             </div>
-          ) : (
-            <form
-              onSubmit={handleSubmitDailyCode}
-              style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}
-            >
-              <input
-                className="kt-input kt-mono"
-                style={{ maxWidth: 260, textTransform: 'uppercase' }}
-                placeholder="Enter today's attendance code"
-                required
-                value={dailyCodeInput}
-                onChange={(e) => setDailyCodeInput(e.target.value.toUpperCase())}
-              />
-              <button
-                type="submit"
-                className="kt-btn kt-btn-primary"
-                disabled={submittingDailyCode || !dailyCodeInput.trim()}
-              >
-                {submittingDailyCode ? 'Submitting…' : 'Submit Attendance'}
-              </button>
-              {todayInfo && !todayInfo.hasActiveCode && (
-                <span className="kt-cell-sub">
-                  Today&apos;s code has not been generated by your manager yet.
-                </span>
-              )}
-            </form>
           )}
         </div>
       )}
@@ -723,6 +663,12 @@ export default function AttendancePage() {
                   ? `Checked in at ${formatDateTime(openSession.checkInTime)} · Break used: ${openSession.totalBreakMinutes ?? 0}m`
                   : 'Clock in when starting your shift'}
               </span>
+              {/* Stuck session warning */}
+              {openSession && openSession.attendanceDate !== (todayInfo?.workingDate || new Date().toISOString().slice(0, 10)) && (
+                <div style={{ marginTop: 8, padding: '8px 12px', borderRadius: 8, background: '#fff8e1', border: '1px solid #ffe082', color: '#795548', fontSize: '0.82rem' }}>
+                  ⚠ This session is from a previous day. Please check out to close it.
+                </div>
+              )}
             </div>
             <div className="kt-actions">
               {!openSession && (
@@ -732,7 +678,7 @@ export default function AttendancePage() {
                   disabled={Boolean(shiftAction)}
                   onClick={() => handleShiftAction('check-in', { source: 'WEB' })}
                 >
-                  Check In
+                  {shiftAction === 'check-in' ? 'Checking In…' : 'Check In'}
                 </button>
               )}
               {openSession?.status === 'CHECKED_IN' && (
@@ -744,9 +690,7 @@ export default function AttendancePage() {
                     onChange={(e) => setBreakType(e.target.value)}
                   >
                     {BREAK_TYPES.map((bt) => (
-                      <option key={bt} value={bt}>
-                        {bt}
-                      </option>
+                      <option key={bt} value={bt}>{bt}</option>
                     ))}
                   </select>
                   <button
@@ -755,7 +699,7 @@ export default function AttendancePage() {
                     disabled={Boolean(shiftAction)}
                     onClick={() => handleShiftAction('breaks/start', { breakType })}
                   >
-                    Start Break
+                    {shiftAction === 'breaks/start' ? 'Starting…' : 'Start Break'}
                   </button>
                 </>
               )}
@@ -766,7 +710,7 @@ export default function AttendancePage() {
                   disabled={Boolean(shiftAction)}
                   onClick={() => handleShiftAction('breaks/end')}
                 >
-                  End Break
+                  {shiftAction === 'breaks/end' ? 'Ending…' : 'End Break'}
                 </button>
               )}
               {openSession && (
@@ -776,13 +720,13 @@ export default function AttendancePage() {
                   disabled={Boolean(shiftAction)}
                   onClick={() => handleShiftAction('check-out', {})}
                 >
-                  Check Out
+                  {shiftAction === 'check-out' ? 'Checking Out…' : 'Check Out'}
                 </button>
               )}
             </div>
           </div>
         </div>
-      )}
+      )} 
 
       <div className="kt-tabs">
         {isArtisan ? (
