@@ -470,43 +470,29 @@ html {
 .kt-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 90;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-  background: rgba(10, 22, 16, 0.55);
+  z-index: 1000;
+  display: block;
+  background: var(--kt-parchment);
   overflow-y: auto;
 }
 
-.kt-modal {
-  width: 100%;
-  max-width: 700px;
-  max-height: calc(100vh - 40px);
-  margin: auto;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  padding: 24px;
-  border: 1px solid var(--kt-border);
-  border-radius: 18px;
-  background: var(--kt-card);
-  box-shadow: 0 28px 60px rgba(3, 10, 7, 0.35);
-}
-
-.kt-modal-lg {
-  max-width: 880px;
-}
-
 .kt-modal-head {
-  flex-shrink: 0;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--kt-card);
+  border-bottom: 1px solid var(--kt-border);
+  padding: 16px 28px;
+}
+
+.kt-modal-head-inner {
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: 0 0 18px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--kt-border-soft);
 }
 
 .kt-modal-head h2 {
@@ -515,20 +501,31 @@ html {
   color: var(--kt-forest);
 }
 
+.kt-modal {
+  width: calc(100% - 40px);
+  max-width: 960px;
+  margin: 24px auto 48px;
+  padding: 28px;
+  border: 1px solid var(--kt-border);
+  border-radius: 18px;
+  background: var(--kt-card);
+  box-shadow: 0 12px 32px rgba(16, 36, 28, 0.08);
+}
+
+.kt-modal-lg {
+  max-width: 1120px;
+}
+
 .kt-modal-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  padding-right: 2px;
+  width: 100%;
 }
 
 .kt-modal-foot {
-  flex-shrink: 0;
   display: flex;
   justify-content: flex-end;
   gap: 10px;
-  margin-top: 18px;
-  padding-top: 14px;
+  margin-top: 22px;
+  padding-top: 16px;
   border-top: 1px solid var(--kt-border-soft);
 }
 

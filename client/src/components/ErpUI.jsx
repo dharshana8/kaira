@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import '../styles/erp.css'
 
@@ -176,16 +177,25 @@ export function PaginationBar({ pagination, onPageChange }) {
 }
 
 export function Modal({ open, title, subtitle, size = 'md', onClose, children, footer }) {
+  useEffect(() => {
+    if (!open) return undefined
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && onClose) onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.body.style.overflow = prevOverflow
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open, onClose])
+
   if (!open) return null
   return createPortal(
-    <div className="kt-modal-backdrop" onClick={onClose}>
-      <div
-        className={`kt-modal${size === 'lg' ? ' kt-modal-lg' : ''}`}
-        role="dialog"
-        aria-modal="true"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="kt-modal-head">
+    <div className="kt-modal-backdrop" role="dialog" aria-modal="true">
+      <div className="kt-modal-head">
+        <div className="kt-modal-head-inner">
           <div>
             <h2>{title}</h2>
             {subtitle && <p className="kt-subtitle">{subtitle}</p>}
@@ -194,11 +204,13 @@ export function Modal({ open, title, subtitle, size = 'md', onClose, children, f
             type="button"
             className="kt-btn kt-btn-secondary kt-btn-sm"
             onClick={onClose}
-            aria-label="Close modal"
+            aria-label="Close"
           >
-            ✕
+            ← Back
           </button>
         </div>
+      </div>
+      <div className={`kt-modal${size === 'lg' ? ' kt-modal-lg' : ''}`}>
         <div className="kt-modal-body">{children}</div>
         {footer && <div className="kt-modal-foot">{footer}</div>}
       </div>
