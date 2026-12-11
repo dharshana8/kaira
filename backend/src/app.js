@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import healthRoutes from './routes/health.routes.js';
+import { getHealth } from './controllers/health.controller.js';
 import { createAuthRouter } from './routes/auth.routes.js';
 import clusterRoutes from './routes/cluster.routes.js';
 import artisanRoutes from './routes/artisan.routes.js';
@@ -94,6 +95,7 @@ export function createApp({
   app.use(express.json({ limit: '1mb' }));
 
   app.use('/api', healthRoutes);
+  app.get('/health', getHealth); // root-level alias for Render health checks
   app.use('/api/auth', createAuthRouter({ loginRateLimitMax, verifyGoogleFn }));
   app.use('/api/clusters', clusterRoutes);
   app.use('/api/artisans', artisanRoutes);

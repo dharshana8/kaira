@@ -208,6 +208,28 @@ describe('Database connection and GET /api/health', () => {
     });
   });
 
+  it('GET /health (root alias) returns 200 when connected', async () => {
+    const res = await fetch(`${baseUrl}/health`);
+    const body = await res.json();
+
+    assert.equal(res.status, 200);
+    assert.deepEqual(body, {
+      success: true,
+      message: 'Kottravai Backend is running',
+      database: 'connected',
+    });
+  });
+
+  it('GET /health (root alias) returns 503 when disconnected', async () => {
+    await disconnectDB();
+    const res = await fetch(`${baseUrl}/health`);
+    const body = await res.json();
+
+    assert.equal(res.status, 503);
+    assert.equal(body.success, false);
+    assert.equal(body.database, 'disconnected');
+  });
+
   it('reflects disconnection on GET /api/health after disconnectDB()', async () => {
     await disconnectDB();
     assert.equal(getDatabaseStatus(), 'disconnected');
