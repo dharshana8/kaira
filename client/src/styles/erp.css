@@ -471,8 +471,9 @@ html {
   position: fixed;
   inset: 0;
   z-index: 90;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   padding: 20px;
   background: rgba(10, 22, 16, 0.55);
   overflow-y: auto;
@@ -481,8 +482,11 @@ html {
 .kt-modal {
   width: 100%;
   max-width: 700px;
-  max-height: 90vh;
-  overflow-y: auto;
+  max-height: calc(100vh - 40px);
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   padding: 24px;
   border: 1px solid var(--kt-border);
   border-radius: 18px;
@@ -495,6 +499,7 @@ html {
 }
 
 .kt-modal-head {
+  flex-shrink: 0;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -510,7 +515,15 @@ html {
   color: var(--kt-forest);
 }
 
+.kt-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
 .kt-modal-foot {
+  flex-shrink: 0;
   display: flex;
   justify-content: flex-end;
   gap: 10px;

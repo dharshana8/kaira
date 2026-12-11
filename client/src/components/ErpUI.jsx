@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import '../styles/erp.css'
 
 const TONE_MAP = {
@@ -176,7 +177,7 @@ export function PaginationBar({ pagination, onPageChange }) {
 
 export function Modal({ open, title, subtitle, size = 'md', onClose, children, footer }) {
   if (!open) return null
-  return (
+  return createPortal(
     <div className="kt-modal-backdrop" onClick={onClose}>
       <div
         className={`kt-modal${size === 'lg' ? ' kt-modal-lg' : ''}`}
@@ -198,9 +199,10 @@ export function Modal({ open, title, subtitle, size = 'md', onClose, children, f
             ✕
           </button>
         </div>
-        <div>{children}</div>
+        <div className="kt-modal-body">{children}</div>
         {footer && <div className="kt-modal-foot">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }
