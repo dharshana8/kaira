@@ -62,6 +62,9 @@ export function createApp({
   const app = express();
 
   app.disable('x-powered-by');
+  // Trust the first proxy hop (Render, Vercel, etc.) so express-rate-limit
+  // reads the real client IP from X-Forwarded-For instead of the proxy IP.
+  app.set('trust proxy', 1);
   app.set('jwtSecret', jwtSecret || process.env.JWT_SECRET);
   app.set('jwtExpiresIn', jwtExpiresIn || process.env.JWT_EXPIRES_IN || '1d');
   app.set('googleClientId', googleClientId ?? process.env.GOOGLE_CLIENT_ID ?? '');
