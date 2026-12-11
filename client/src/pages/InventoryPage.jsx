@@ -74,6 +74,13 @@ export default function InventoryPage() {
     description: '',
   })
 
+  const [catModal, setCatModal] = useState(false)
+  const [catForm, setCatForm] = useState({
+    categoryName: '',
+    categoryCode: '',
+    description: '',
+  })
+
   const loadData = useCallback(async () => {
     setLoading(true)
     setError('')
@@ -115,17 +122,21 @@ export default function InventoryPage() {
 
   useEffect(() => {
     if (!canManage) return
-    Promise.all([
+    Promise.allSettled([
       api.get('/clusters', { params: { limit: 50, isActive: true } }),
       api.get('/raw-materials', { params: { limit: 100 } }),
       api.get('/product-categories', { params: { limit: 100 } }),
-    ])
-      .then(([cRes, rmRes, catRes]) => {
-        setClusters(cRes.data?.data?.clusters || [])
-        setRawMaterials(rmRes.data?.data?.rawMaterials || [])
-        setCategories(catRes.data?.data?.categories || catRes.data?.data?.productCategories || [])
-      })
-      .catch((err) => setError(extractErrorMessage(err, 'Failed to load inventory form data.')))
+    ]).then(([cRes, rmRes, catRes]) => {
+      if (cRes.status === 'fulfilled') {
+        setClusters(cRes.value.data?.data?.clusters || [])
+      }
+      if (rmRes.status === 'fulfilled') {
+        setRawMaterials(rmRes.value.data?.data?.rawMaterials || [])
+      }
+      if (catRes.status === 'fulfilled') {
+        setCategories(catRes.value.data?.data?.categories || catRes.value.data?.data?.productCategories || [])
+      }
+    })
   }, [canManage])
 
   const handleInitStock = async (e) => {
@@ -181,6 +192,28 @@ export default function InventoryPage() {
       loadData()
     } catch (err) {
       setError(extractErrorMessage(err, 'Failed to create raw material.'))
+    }
+  }
+
+  const handleCreateCategory = async (e) => {
+    e.preventDefault()
+    setError('')
+    try {
+      const { data } = await api.post('/product-categories', {
+        categoryName: catForm.categoryName.trim(),
+        categoryCode: catForm.categoryCode.trim().toUpperCase(),
+        description: catForm.description.trim() || undefined,
+      })
+      const created = data?.data?.category
+      if (created) {
+        setCategories((prev) => [created, ...prev])
+        setProdForm((prev) => ({ ...prev, category: created._id }))
+      }
+      setNotice(`Category "${catForm.categoryName.trim()}" created.`)
+      setCatModal(false)
+      setCatForm({ categoryName: '', categoryCode: '', description: '' })
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to create category.'))
     }
   }
 
@@ -247,25 +280,39 @@ export default function InventoryPage() {
                 </button>
               )}
               {tab === 'products' && (
-                <button
-                  type="button"
-                  className="kt-btn kt-btn-primary"
-                  onClick={() => {
-                    setProdForm({
-                      productName: '',
-                      productCode: '',
-                      category: categories[0]?._id || '',
-                      cluster: getWorkspaceClusterParams(activeWorkspace).cluster || clusters[0]?._id || '',
-                      unit: 'piece',
-                      basePrice: 0,
-                      sellingPrice: 0,
-                      description: '',
-                    })
-                    setProdModal(true)
-                  }}
-                >
-                  + New Product
-                </button>
+                <>
+                  {user?.role === 'SUPER_ADMIN' && (
+                    <button
+                      type="button"
+                      className="kt-btn kt-btn-secondary"
+                      onClick={() => {
+                        setCatForm({ categoryName: '', categoryCode: '', description: '' })
+                        setCatModal(true)
+                      }}
+                    >
+                      + New Category
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="kt-btn kt-btn-primary"
+                    onClick={() => {
+                      setProdForm({
+                        productName: '',
+                        productCode: '',
+                        category: categories[0]?._id || '',
+                        cluster: getWorkspaceClusterParams(activeWorkspace).cluster || clusters[0]?._id || '',
+                        unit: 'piece',
+                        basePrice: 0,
+                        sellingPrice: 0,
+                        description: '',
+                      })
+                      setProdModal(true)
+                    }}
+                  >
+                    + New Product
+                  </button>
+                </>
               )}
             </>
           )
@@ -740,7 +787,22 @@ export default function InventoryPage() {
             />
           </div>
           <div className="kt-field">
-            <label>Category *</label>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <label style={{ margin: 0 }}>Category *</label>
+              {user?.role === 'SUPER_ADMIN' && (
+                <button
+                  type="button"
+                  className="kt-btn kt-btn-secondary kt-btn-sm"
+                  style={{ padding: '2px 8px', fontSize: '0.72rem' }}
+                  onClick={() => {
+                    setCatForm({ categoryName: '', categoryCode: '', description: '' })
+                    setCatModal(true)
+                  }}
+                >
+                  + Add Category
+                </button>
+              )}
+            </div>
             <select
               className="kt-select"
               required
@@ -806,6 +868,54 @@ export default function InventoryPage() {
               required
               value={prodForm.sellingPrice}
               onChange={(e) => setProdForm({ ...prodForm, sellingPrice: e.target.value })}
+            />
+          </div>
+        </form>
+      </Modal>
+
+      {/* Category Modal */}
+      <Modal
+        open={catModal}
+        title="New Product Category"
+        onClose={() => setCatModal(false)}
+        footer={
+          <>
+            <button type="button" className="kt-btn kt-btn-secondary" onClick={() => setCatModal(false)}>
+              Cancel
+            </button>
+            <button type="submit" form="cat-form" className="kt-btn kt-btn-primary">
+              Create Category
+            </button>
+          </>
+        }
+      >
+        <form id="cat-form" className="kt-form-grid" onSubmit={handleCreateCategory}>
+          <div className="kt-field">
+            <label>Category Name *</label>
+            <input
+              className="kt-input"
+              required
+              placeholder="e.g. Handloom Sarees"
+              value={catForm.categoryName}
+              onChange={(e) => setCatForm({ ...catForm, categoryName: e.target.value })}
+            />
+          </div>
+          <div className="kt-field">
+            <label>Category Code *</label>
+            <input
+              className="kt-input"
+              required
+              placeholder="e.g. CAT-SAREE"
+              value={catForm.categoryCode}
+              onChange={(e) => setCatForm({ ...catForm, categoryCode: e.target.value })}
+            />
+          </div>
+          <div className="kt-field is-full">
+            <label>Description</label>
+            <textarea
+              className="kt-textarea"
+              value={catForm.description}
+              onChange={(e) => setCatForm({ ...catForm, description: e.target.value })}
             />
           </div>
         </form>
