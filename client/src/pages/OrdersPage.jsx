@@ -94,17 +94,21 @@ export default function OrdersPage() {
   useEffect(() => {
     if (!canEdit) return
     const clusterParams = getWorkspaceClusterParams(activeWorkspace)
-    Promise.all([
+    Promise.allSettled([
       api.get('/customers', { params: { limit: 100, isActive: true, ...clusterParams } }),
       api.get('/clusters', { params: { limit: 50, isActive: true } }),
-      api.get('/products', { params: { limit: 100, isActive: true, ...clusterParams } }),
-    ])
-      .then(([custRes, clusRes, prodRes]) => {
-        setCustomers(custRes.data?.data?.customers || [])
-        setClusters(clusRes.data?.data?.clusters || [])
-        setProducts(prodRes.data?.data?.products || [])
-      })
-      .catch((err) => setError(extractErrorMessage(err, 'Failed to load order form data.')))
+      api.get('/products', { params: { limit: 100, isActive: true } }),
+    ]).then(([custRes, clusRes, prodRes]) => {
+      if (custRes.status === 'fulfilled') {
+        setCustomers(custRes.value.data?.data?.customers || [])
+      }
+      if (clusRes.status === 'fulfilled') {
+        setClusters(clusRes.value.data?.data?.clusters || [])
+      }
+      if (prodRes.status === 'fulfilled') {
+        setProducts(prodRes.value.data?.data?.products || [])
+      }
+    })
   }, [canEdit, activeWorkspace?.id])
 
   const openOrderDetail = async (order) => {
@@ -498,6 +502,13 @@ export default function OrdersPage() {
               </button>
             </div>
             <div className="kt-line-items">
+              <div className="kt-line-head">
+                <span>Product *</span>
+                <span>Qty *</span>
+                <span>Discount (₹)</span>
+                <span>Tax (%)</span>
+                <span />
+              </div>
               {createForm.orderItems.map((it, idx) => (
                 <div className="kt-line-row" key={idx}>
                   <select
@@ -553,6 +564,11 @@ export default function OrdersPage() {
                 </div>
               ))}
             </div>
+            {products.length === 0 && (
+              <p className="kt-cell-sub" style={{ marginTop: 6 }}>
+                No active products found. Create a product in Inventory &amp; Catalog → Product Catalog first.
+              </p>
+            )}
           </div>
         </form>
       </Modal>

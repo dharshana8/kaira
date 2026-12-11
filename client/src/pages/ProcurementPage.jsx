@@ -94,18 +94,16 @@ export default function ProcurementPage() {
     setSuggestionError('')
     setSuggestions([])
 
-    Promise.all([
+    Promise.allSettled([
       api.get('/suppliers', { params: { limit: 100, isActive: true } }),
       api.get('/clusters', { params: { limit: 50, isActive: true } }),
       api.get('/raw-materials', { params: { limit: 100 } }),
-    ])
-      .then(([sRes, cRes, rmRes]) => {
-        if (cancelled) return
-        setSuppliers(sRes.data?.data?.suppliers || [])
-        setClusters(cRes.data?.data?.clusters || [])
-        setRawMaterials(rmRes.data?.data?.rawMaterials || [])
-      })
-      .catch((err) => setError(extractErrorMessage(err, 'Failed to load procurement form data.')))
+    ]).then(([sRes, cRes, rmRes]) => {
+      if (cancelled) return
+      if (sRes.status === 'fulfilled') setSuppliers(sRes.value.data?.data?.suppliers || [])
+      if (cRes.status === 'fulfilled') setClusters(cRes.value.data?.data?.clusters || [])
+      if (rmRes.status === 'fulfilled') setRawMaterials(rmRes.value.data?.data?.rawMaterials || [])
+    })
 
     api
       .get('/inventory/procurement-suggestions', {
@@ -602,7 +600,15 @@ export default function ProcurementPage() {
           </div>
           <div className="kt-field is-full">
             <label>Raw Material Line Item *</label>
-            <div className="kt-line-row">
+            <div className="kt-line-items">
+              <div className="kt-line-head">
+                <span>Raw Material *</span>
+                <span>Qty *</span>
+                <span>Unit Price (₹) *</span>
+                <span>Tax (%)</span>
+                <span />
+              </div>
+              <div className="kt-line-row">
               <select
                 className="kt-select"
                 required
@@ -666,6 +672,8 @@ export default function ProcurementPage() {
                   })
                 }
               />
+              <span />
+            </div>
             </div>
           </div>
           <div className="kt-field is-full">

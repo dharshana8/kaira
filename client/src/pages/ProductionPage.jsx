@@ -145,19 +145,17 @@ export default function ProductionPage() {
   useEffect(() => {
     if (!canManage) return
     const clusterParams = getWorkspaceClusterParams(activeWorkspace)
-    Promise.all([
+    Promise.allSettled([
       api.get('/orders', { params: { status: 'CONFIRMED', limit: 50, ...clusterParams } }),
       api.get('/artisans', { params: { employmentStatus: 'ACTIVE', limit: 100, ...clusterParams } }),
       api.get('/production/plans', { params: { limit: 50, ...clusterParams } }),
       api.get('/production/batches', { params: { limit: 50, ...clusterParams } }),
-    ])
-      .then(([oRes, aRes, pRes, bRes]) => {
-        setOrders(oRes.data?.data?.orders || [])
-        setArtisans(aRes.data?.data?.artisans || [])
-        setPlans(pRes.data?.data?.plans || [])
-        setBatches(bRes.data?.data?.batches || [])
-      })
-      .catch((err) => setError(extractErrorMessage(err, 'Failed to load production form data.')))
+    ]).then(([oRes, aRes, pRes, bRes]) => {
+      if (oRes.status === 'fulfilled') setOrders(oRes.value.data?.data?.orders || [])
+      if (aRes.status === 'fulfilled') setArtisans(aRes.value.data?.data?.artisans || [])
+      if (pRes.status === 'fulfilled') setPlans(pRes.value.data?.data?.plans || [])
+      if (bRes.status === 'fulfilled') setBatches(bRes.value.data?.data?.batches || [])
+    })
   }, [canManage, activeWorkspace?.id])
 
   const handlePlanTransition = async (planId, status) => {
