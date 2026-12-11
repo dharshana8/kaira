@@ -816,6 +816,13 @@ export default function InventoryPage() {
                 </option>
               ))}
             </select>
+            {categories.length === 0 && (
+              <span className="kt-cell-sub" style={{ marginTop: 4 }}>
+                {user?.role === 'SUPER_ADMIN'
+                  ? 'No categories found yet. Click "+ Add Category" above to create one.'
+                  : 'No categories available yet. Ask a Super Admin to create a category.'}
+              </span>
+            )}
           </div>
           <div className="kt-field">
             <label>Cluster (optional)</label>

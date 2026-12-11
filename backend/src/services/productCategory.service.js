@@ -67,8 +67,21 @@ export async function createProductCategory(payload) {
   return category.populate('parentCategory', 'categoryName categoryCode');
 }
 
+const DEFAULT_STARTER_CATEGORIES = [
+  { categoryName: 'Handloom Sarees', categoryCode: 'CAT-SAREE', description: 'Woven sarees and traditional drapes' },
+  { categoryName: 'Natural Dye Textiles', categoryCode: 'CAT-TEXTILE', description: 'Naturally dyed fabrics and garments' },
+  { categoryName: 'Pottery & Terracotta', categoryCode: 'CAT-POTTERY', description: 'Handcrafted clay and terracotta items' },
+  { categoryName: 'Bamboo & Cane', categoryCode: 'CAT-BAMBOO', description: 'Woven bamboo and cane products' },
+  { categoryName: 'Artisan Crafts', categoryCode: 'CAT-CRAFT', description: 'General handcrafted artisan goods' },
+];
+
 export async function listProductCategories(query) {
   const { page, limit, skip } = parsePagination(query);
+
+  if (process.env.NODE_ENV !== 'test' && (await ProductCategory.estimatedDocumentCount()) === 0) {
+    await ProductCategory.insertMany(DEFAULT_STARTER_CATEGORIES, { ordered: false }).catch(() => {});
+  }
+
   const filter = {};
 
   if (query.parentCategory) {
