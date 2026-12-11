@@ -186,7 +186,12 @@ export default function OrdersPage() {
         openOrderDetail(data?.data?.order || selectedOrder)
       }
     } catch (err) {
-      setError(extractErrorMessage(err, `Cannot update status to ${nextStatus}.`))
+      const msg = extractErrorMessage(err, `Cannot update status to ${nextStatus}.`)
+      if (msg.includes('no active recipe')) {
+        setError(`${msg} Go to Inventory & Catalog → Product Catalog and click "Recipe / BOM" on that product to link its raw materials first.`)
+      } else {
+        setError(msg)
+      }
     }
   }
 
@@ -417,6 +422,9 @@ export default function OrdersPage() {
         }
       >
         <form id="order-create-form" className="kt-form-grid" onSubmit={handleCreateOrder}>
+          <div className="kt-field is-full">
+            <AlertBanner tone="error" message={error} onClose={() => setError('')} />
+          </div>
           <div className="kt-field">
             <label>Customer *</label>
             <select
@@ -585,6 +593,8 @@ export default function OrdersPage() {
           <p>Loading order workflow details…</p>
         ) : (
           <div style={{ display: 'grid', gap: 16 }}>
+            <AlertBanner tone="error" message={error} onClose={() => setError('')} />
+            <AlertBanner tone="success" message={notice} onClose={() => setNotice('')} />
             <div className="kt-kv">
               <div>
                 <span>Status</span>

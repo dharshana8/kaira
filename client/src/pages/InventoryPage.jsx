@@ -81,6 +81,13 @@ export default function InventoryPage() {
     description: '',
   })
 
+  const [recipeTarget, setRecipeTarget] = useState(null)
+  const [recipeItems, setRecipeItems] = useState([
+    { rawMaterial: '', quantityRequired: 1, unit: 'kg', wastagePercentage: 0 },
+  ])
+  const [recipeLoading, setRecipeLoading] = useState(false)
+  const [savingRecipe, setSavingRecipe] = useState(false)
+
   const loadData = useCallback(async () => {
     setLoading(true)
     setError('')
@@ -214,6 +221,82 @@ export default function InventoryPage() {
       setCatForm({ categoryName: '', categoryCode: '', description: '' })
     } catch (err) {
       setError(extractErrorMessage(err, 'Failed to create category.'))
+    }
+  }
+
+  const openRecipeModal = async (product) => {
+    setRecipeTarget(product)
+    setRecipeLoading(true)
+    setError('')
+    try {
+      const { data } = await api.get(`/products/${product._id}/recipe`)
+      const mats = data?.data?.recipe?.materials || []
+      if (mats.length > 0) {
+        setRecipeItems(
+          mats.map((m) => ({
+            rawMaterial: m.rawMaterial?._id || m.rawMaterial || '',
+            quantityRequired: m.quantityRequired ?? 1,
+            unit: m.unit || m.rawMaterial?.unit || 'kg',
+            wastagePercentage: m.wastagePercentage ?? 0,
+          }))
+        )
+      } else {
+        setRecipeItems([
+          {
+            rawMaterial: rawMaterials[0]?._id || '',
+            quantityRequired: 1,
+            unit: rawMaterials[0]?.unit || 'kg',
+            wastagePercentage: 0,
+          },
+        ])
+      }
+    } catch {
+      setRecipeItems([
+        {
+          rawMaterial: rawMaterials[0]?._id || '',
+          quantityRequired: 1,
+          unit: rawMaterials[0]?.unit || 'kg',
+          wastagePercentage: 0,
+        },
+      ])
+    } finally {
+      setRecipeLoading(false)
+    }
+  }
+
+  const updateRecipeRow = (idx, field, value) => {
+    setRecipeItems((prev) =>
+      prev.map((row, i) => {
+        if (i !== idx) return row
+        if (field === 'rawMaterial') {
+          const rm = rawMaterials.find((r) => r._id === value)
+          return { ...row, rawMaterial: value, unit: rm?.unit || row.unit }
+        }
+        return { ...row, [field]: value }
+      })
+    )
+  }
+
+  const handleSaveRecipe = async (e) => {
+    e.preventDefault()
+    if (!recipeTarget) return
+    setSavingRecipe(true)
+    setError('')
+    try {
+      const materials = recipeItems.map((r) => ({
+        rawMaterial: r.rawMaterial,
+        quantityRequired: Number(r.quantityRequired),
+        unit: r.unit,
+        wastagePercentage: Number(r.wastagePercentage || 0),
+      }))
+      const { data } = await api.post(`/products/${recipeTarget._id}/recipe`, { materials })
+      setNotice(data?.message || `Recipe saved for ${recipeTarget.productName}.`)
+      setRecipeTarget(null)
+      loadData()
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to save product recipe.'))
+    } finally {
+      setSavingRecipe(false)
     }
   }
 
@@ -533,6 +616,7 @@ export default function InventoryPage() {
                 <th>Base Price</th>
                 <th>Selling Price</th>
                 <th>Status</th>
+                {canManage && <th>Actions</th>}
               </tr>
             </thead>
             <tbody>
@@ -545,6 +629,17 @@ export default function InventoryPage() {
                   <td>
                     <StatusBadge value={p.isActive ? 'ACTIVE' : 'INACTIVE'} />
                   </td>
+                  {canManage && (
+                    <td>
+                      <button
+                        type="button"
+                        className="kt-btn kt-btn-secondary kt-btn-sm"
+                        onClick={() => openRecipeModal(p)}
+                      >
+                        Recipe / BOM
+                      </button>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -926,6 +1021,120 @@ export default function InventoryPage() {
             />
           </div>
         </form>
+      </Modal>
+
+      {/* Product Recipe / BOM Modal */}
+      <Modal
+        open={Boolean(recipeTarget)}
+        title={`Recipe / BOM · ${recipeTarget?.productName || ''}`}
+        subtitle={`Product Code: ${recipeTarget?.productCode || ''} — Link raw materials required per 1 ${recipeTarget?.unit || 'unit'} so orders can be confirmed.`}
+        size="lg"
+        onClose={() => setRecipeTarget(null)}
+        footer={
+          <>
+            <button type="button" className="kt-btn kt-btn-secondary" onClick={() => setRecipeTarget(null)}>
+              Cancel
+            </button>
+            <button type="submit" form="recipe-form" className="kt-btn kt-btn-primary" disabled={savingRecipe || recipeLoading}>
+              {savingRecipe ? 'Saving…' : 'Save Recipe'}
+            </button>
+          </>
+        }
+      >
+        {recipeLoading ? (
+          <p>Loading product recipe…</p>
+        ) : (
+          <form id="recipe-form" className="kt-form-grid" onSubmit={handleSaveRecipe}>
+            <div className="kt-field is-full">
+              <AlertBanner tone="error" message={error} onClose={() => setError('')} />
+            </div>
+            <div className="kt-field is-full">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <label style={{ margin: 0 }}>Raw Materials Required (per 1 {recipeTarget?.unit || 'unit'}) *</label>
+                <button
+                  type="button"
+                  className="kt-btn kt-btn-secondary kt-btn-sm"
+                  onClick={() =>
+                    setRecipeItems((prev) => [
+                      ...prev,
+                      {
+                        rawMaterial: rawMaterials[0]?._id || '',
+                        quantityRequired: 1,
+                        unit: rawMaterials[0]?.unit || 'kg',
+                        wastagePercentage: 0,
+                      },
+                    ])
+                  }
+                >
+                  + Add Material
+                </button>
+              </div>
+              <div className="kt-line-items">
+                <div className="kt-line-head">
+                  <span>Raw Material *</span>
+                  <span>Qty *</span>
+                  <span>Unit</span>
+                  <span>Wastage %</span>
+                  <span />
+                </div>
+                {recipeItems.map((row, idx) => (
+                  <div className="kt-line-row" key={idx}>
+                    <select
+                      className="kt-select"
+                      required
+                      value={row.rawMaterial}
+                      onChange={(e) => updateRecipeRow(idx, 'rawMaterial', e.target.value)}
+                    >
+                      <option value="">Select raw material…</option>
+                      {rawMaterials.map((rm) => (
+                        <option key={rm._id} value={rm._id}>
+                          {rm.materialName} ({rm.materialCode})
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      min={0.0001}
+                      step="any"
+                      className="kt-input"
+                      required
+                      value={row.quantityRequired}
+                      onChange={(e) => updateRecipeRow(idx, 'quantityRequired', e.target.value)}
+                    />
+                    <select
+                      className="kt-select"
+                      value={row.unit}
+                      onChange={(e) => updateRecipeRow(idx, 'unit', e.target.value)}
+                    >
+                      {UNITS.map((u) => (
+                        <option key={u} value={u}>
+                          {u}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="0.1"
+                      className="kt-input"
+                      value={row.wastagePercentage}
+                      onChange={(e) => updateRecipeRow(idx, 'wastagePercentage', e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="kt-btn kt-btn-danger kt-btn-sm"
+                      disabled={recipeItems.length === 1}
+                      onClick={() => setRecipeItems((prev) => prev.filter((_, i) => i !== idx))}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </form>
+        )}
       </Modal>
     </section>
   )
