@@ -11,6 +11,7 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "seed:super-admin": "node scripts/seedSuperAdmin.js",
+    "migrate:attendance-correction-index": "node scripts/migrateAttendanceCorrectionIndex.js",
     "test": "node --test tests/*.test.js"
   },
   "keywords": [],

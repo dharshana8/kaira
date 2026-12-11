@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useOutletContext } from 'react-router-dom'
 import api from '../api/client.js'
+import { getWorkspaceClusterParams } from '../utils/workspace.js'
 import {
   AlertBanner,
   EmptyState,
@@ -17,6 +19,7 @@ const BREAK_TYPES = ['LUNCH', 'TEA', 'PERSONAL', 'OTHER']
 
 export default function AttendancePage() {
   const { user } = useAuth()
+  const { activeWorkspace } = useOutletContext() || {}
   const isArtisan = user?.role === 'ARTISAN'
   const canManage = isManagerOrAdmin(user?.role)
 
@@ -105,7 +108,9 @@ export default function AttendancePage() {
         setRecords(data?.data?.records || [])
         setPagination(data?.data?.pagination || null)
       } else if (tab === 'records') {
-        const { data } = await api.get('/attendance', { params: { page, limit: 15 } })
+        const { data } = await api.get('/attendance', {
+          params: { page, limit: 15, ...getWorkspaceClusterParams(activeWorkspace) },
+        })
         setRecords(data?.data?.records || [])
         setPagination(data?.data?.pagination || null)
       } else if (tab === 'my-corrections') {
@@ -113,7 +118,9 @@ export default function AttendancePage() {
         setCorrections(data?.data?.corrections || [])
         setPagination(data?.data?.pagination || null)
       } else if (tab === 'corrections') {
-        const { data } = await api.get('/attendance/corrections', { params: { page, limit: 15 } })
+        const { data } = await api.get('/attendance/corrections', {
+          params: { page, limit: 15, ...getWorkspaceClusterParams(activeWorkspace) },
+        })
         setCorrections(data?.data?.corrections || [])
         setPagination(data?.data?.pagination || null)
       } else if (tab === 'policy' && selectedClusterId) {
@@ -139,7 +146,7 @@ export default function AttendancePage() {
     } finally {
       setLoading(false)
     }
-  }, [tab, page, selectedClusterId, user, isArtisan, artisanProfile])
+  }, [tab, page, selectedClusterId, user, isArtisan, artisanProfile, activeWorkspace?.id])
 
   useEffect(() => {
     loadData()
@@ -161,7 +168,10 @@ export default function AttendancePage() {
           setOnboardingForm((f) => ({ ...f, cluster: f.cluster || cls[0]._id }))
         }
       })
-      .catch(() => setArtisanProfile(null))
+      .catch((err) => {
+        setError(extractErrorMessage(err, 'Failed to load your artisan profile.'))
+        setLoading(false)
+      })
   }, [isArtisan])
 
   useEffect(() => {
@@ -171,10 +181,15 @@ export default function AttendancePage() {
       .then(({ data }) => {
         const list = data?.data?.clusters || []
         setClusters(list)
-        if (list.length > 0) setSelectedClusterId((prev) => prev || list[0]._id)
+        if (list.length > 0) {
+          setSelectedClusterId((prev) => {
+            const workspaceCluster = list.find((cluster) => cluster._id === activeWorkspace?.id)
+            return workspaceCluster?._id || (prev && list.some((cluster) => cluster._id === prev) ? prev : list[0]._id)
+          })
+        }
       })
-      .catch(() => {})
-  }, [canManage])
+      .catch((err) => setError(extractErrorMessage(err, 'Failed to load attendance clusters.')))
+  }, [canManage, activeWorkspace?.id])
 
   const loadDailyCode = useCallback(async () => {
     if (!canManage || !selectedClusterId) return
@@ -185,8 +200,8 @@ export default function AttendancePage() {
       ])
       setDailyCodeInfo(statusRes?.data?.data || null)
       setDailyCodeHistory(histRes?.data?.data?.history || [])
-    } catch {
-      // Ignore silently if manager has no assigned cluster yet
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to load the daily attendance code.'))
     }
   }, [canManage, selectedClusterId])
 
@@ -195,8 +210,8 @@ export default function AttendancePage() {
     try {
       const { data } = await api.get('/attendance/today')
       setTodayInfo(data?.data || null)
-    } catch {
-      setTodayInfo(null)
+    } catch (err) {
+      setError(extractErrorMessage(err, "Failed to load today's attendance status."))
     }
   }, [isArtisan, artisanProfile])
 

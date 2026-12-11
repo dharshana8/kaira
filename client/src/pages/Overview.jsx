@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useOutletContext } from 'react-router-dom'
 import api from '../api/client.js'
+import { AlertBanner, extractErrorMessage } from '../components/ErpUI.jsx'
 import { formatUserRole, useAuth } from '../context/AuthContext.jsx'
 
 export default function Overview() {
@@ -8,13 +9,15 @@ export default function Overview() {
   const { activeWorkspace } = useOutletContext() || {}
   const navigate = useNavigate()
   const isArtisan = user?.role === 'ARTISAN'
+  const isQualityInspector = user?.role === 'QUALITY_INSPECTOR'
 
   const [loading, setLoading] = useState(true)
+  const [dashboardError, setDashboardError] = useState('')
   const [metrics, setMetrics] = useState({
-    totalOrders: 0,
-    activeBatches: 0,
-    totalArtisans: 0,
-    lowStockItems: 0,
+    totalOrders: null,
+    activeBatches: null,
+    totalArtisans: null,
+    lowStockItems: null,
     recentOrders: [],
     lowStockList: [],
     productionSummary: null,
@@ -31,11 +34,12 @@ export default function Overview() {
 
     async function loadOverview() {
       setLoading(true)
+      setDashboardError('')
       const next = {
-        totalOrders: 0,
-        activeBatches: 0,
-        totalArtisans: 0,
-        lowStockItems: 0,
+        totalOrders: null,
+        activeBatches: null,
+        totalArtisans: null,
+        lowStockItems: null,
         recentOrders: [],
         lowStockList: [],
         productionSummary: null,
@@ -52,132 +56,176 @@ export default function Overview() {
           ? activeWorkspace.id
           : undefined
 
-      const calls = isArtisan
-        ? [
-            api
-              .get('/production/assignments', { params: { limit: 5 } })
-              .then(({ data }) => {
-                next.myAssignments = data?.data?.assignments || []
-                next.activeBatches = data?.data?.pagination?.total ?? next.myAssignments.length
-              })
-              .catch(() => {}),
-            api
-              .get('/attendance/my', { params: { limit: 5 } })
-              .then(({ data }) => {
-                next.myAttendance = data?.data?.records || []
-              })
-              .catch(() => {}),
-            api
-              .get('/inventory/low-stock', { params: { limit: 5 } })
-              .then(({ data }) => {
-                const payload = data?.data || {}
-                const items = payload.inventory || payload.items || []
-                next.lowStockItems = payload.pagination?.total ?? items.length
-                next.lowStockList = items
-              })
-              .catch(() => {}),
-            api
-              .get('/attendance/corrections/my', { params: { status: 'PENDING', limit: 1 } })
-              .then(({ data }) => {
-                next.pendingCorrections = data?.data?.pagination?.total ?? 0
-              })
-              .catch(() => {}),
-          ]
-        : [
-            api
-              .get('/orders', { params: { limit: 5, ...(clusterParam ? { cluster: clusterParam } : {}) } })
-              .then(({ data }) => {
-                const payload = data?.data || {}
-                next.totalOrders = payload.pagination?.total ?? payload.orders?.length ?? 0
-                next.recentOrders = payload.orders || []
-              })
-              .catch(() => {}),
+      const calls = []
+      const errors = []
+      const track = (request, label, apply) => {
+        calls.push(
+          request
+            .then(({ data }) => apply(data?.data || {}))
+            .catch((err) => {
+              errors.push(`${label}: ${extractErrorMessage(err, 'Request failed.')}`)
+            })
+        )
+      }
 
-            api
-              .get('/production/reports/summary', {
-                params: clusterParam ? { cluster: clusterParam } : {},
-              })
-              .then(({ data }) => {
-                const summary = data?.data || null
-                next.productionSummary = summary
-                const batches = summary?.batchesByStatus || summary?.batches || {}
-                next.activeBatches =
-                  (batches.IN_PROGRESS ?? batches.inProgress ?? 0) +
-                  (batches.PLANNED ?? batches.planned ?? 0) +
-                  (batches.READY ?? 0)
-              })
-              .catch(() => {}),
+      if (isArtisan) {
+        track(
+          api.get('/production/assignments', { params: { limit: 5 } }),
+          'Assignments',
+          (payload) => {
+            next.myAssignments = payload.assignments || []
+            next.activeBatches = payload.pagination?.total ?? next.myAssignments.length
+          }
+        )
+        track(
+          api.get('/attendance/my', { params: { limit: 5 } }),
+          'Attendance',
+          (payload) => {
+            next.myAttendance = payload.records || []
+          }
+        )
+        track(
+          api.get('/attendance/corrections/my', {
+            params: { status: 'PENDING', limit: 1 },
+          }),
+          'Attendance corrections',
+          (payload) => {
+            next.pendingCorrections = payload.pagination?.total ?? 0
+          }
+        )
+      } else {
+        if (['SUPER_ADMIN', 'CLUSTER_MANAGER', 'FINANCE_MANAGER'].includes(user?.role)) {
+          track(
+            api.get('/orders', {
+              params: { limit: 5, ...(clusterParam ? { cluster: clusterParam } : {}) },
+            }),
+            'Orders',
+            (payload) => {
+              next.totalOrders = payload.pagination?.total ?? payload.orders?.length ?? 0
+              next.recentOrders = payload.orders || []
+            }
+          )
+        }
 
-            api
-              .get('/inventory/low-stock', {
-                params: { limit: 5, ...(clusterParam ? { cluster: clusterParam } : {}) },
-              })
-              .then(({ data }) => {
-                const payload = data?.data || {}
-                const items = payload.inventory || payload.items || []
-                next.lowStockItems = payload.pagination?.total ?? payload.total ?? items.length
-                next.lowStockList = items
-              })
-              .catch(() => {}),
+        track(
+          api.get('/production/reports/summary', {
+            params: clusterParam ? { cluster: clusterParam } : {},
+          }),
+          'Production summary',
+          (summary) => {
+            next.productionSummary = summary
+            const batches = summary.batchesByStatus || summary.batches || {}
+            next.activeBatches =
+              (batches.IN_PROGRESS ?? batches.inProgress ?? 0) +
+              (batches.PLANNED ?? batches.planned ?? 0) +
+              (batches.READY ?? 0)
+          }
+        )
 
-            api
-              .get('/artisans', {
-                params: { limit: 1, ...(clusterParam ? { cluster: clusterParam } : {}) },
-              })
-              .then(({ data }) => {
-                const payload = data?.data || {}
-                next.totalArtisans = payload.pagination?.total ?? payload.artisans?.length ?? 0
-              })
-              .catch(() => {}),
+        if (['SUPER_ADMIN', 'CLUSTER_MANAGER'].includes(user?.role)) {
+          track(
+            api.get('/artisans', {
+              params: { limit: 1, ...(clusterParam ? { cluster: clusterParam } : {}) },
+            }),
+            'Artisan count',
+            (payload) => {
+              next.totalArtisans = payload.pagination?.total ?? payload.artisans?.length ?? 0
+            }
+          )
+        }
 
-            api
-              .get('/purchase-orders', {
-                params: { status: 'SUBMITTED', limit: 1, ...(clusterParam ? { cluster: clusterParam } : {}) },
-              })
-              .then(({ data }) => {
-                const payload = data?.data || {}
-                next.pendingPOs = payload.pagination?.total ?? payload.purchaseOrders?.length ?? 0
-              })
-              .catch(() => {}),
+        if (['SUPER_ADMIN', 'CLUSTER_MANAGER', 'FINANCE_MANAGER'].includes(user?.role)) {
+          track(
+            api.get('/purchase-orders', {
+              params: {
+                status: 'REQUESTED',
+                limit: 1,
+                ...(clusterParam ? { cluster: clusterParam } : {}),
+              },
+            }),
+            'Purchase orders',
+            (payload) => {
+              next.pendingPOs = payload.pagination?.total ?? payload.purchaseOrders?.length ?? 0
+            }
+          )
+        }
 
-            api
-              .get('/attendance/corrections', {
-                params: { status: 'PENDING', limit: 1, ...(clusterParam ? { cluster: clusterParam } : {}) },
-              })
-              .then(({ data }) => {
-                next.pendingCorrections = data?.data?.pagination?.total ?? 0
-              })
-              .catch(() => {}),
+        if (
+          ['SUPER_ADMIN', 'CLUSTER_MANAGER', 'FINANCE_MANAGER', 'QUALITY_INSPECTOR'].includes(
+            user?.role
+          )
+        ) {
+          track(
+            api.get('/attendance/corrections', {
+              params: {
+                status: 'PENDING',
+                limit: 1,
+                ...(clusterParam ? { cluster: clusterParam } : {}),
+              },
+            }),
+            'Attendance corrections',
+            (payload) => {
+              next.pendingCorrections = payload.pagination?.total ?? 0
+            }
+          )
+        }
 
-            api
-              .get('/payments/summary', {
-                params: clusterParam ? { cluster: clusterParam } : {},
-              })
-              .then(({ data }) => {
-                next.pendingPayments = data?.data?.pending ?? 0
-              })
-              .catch(() => {}),
+        if (['SUPER_ADMIN', 'CLUSTER_MANAGER', 'FINANCE_MANAGER'].includes(user?.role)) {
+          track(
+            api.get('/payments/summary', {
+              params: clusterParam ? { cluster: clusterParam } : {},
+            }),
+            'Payment summary',
+            (payload) => {
+              next.pendingPayments = payload.pending ?? 0
+            }
+          )
+        }
 
-            api
-              .get('/production/batches', {
-                params: { limit: 50, ...(clusterParam ? { cluster: clusterParam } : {}) },
-              })
-              .then(({ data }) => {
-                const batches = data?.data?.batches || []
-                const nowMs = Date.now()
-                next.delayedBatches = batches.filter(
-                  (b) =>
-                    ['PLANNED', 'READY', 'IN_PROGRESS', 'ON_HOLD'].includes(b.status) &&
-                    b.scheduledEndDate &&
-                    new Date(b.scheduledEndDate).getTime() < nowMs
-                ).length
-              })
-              .catch(() => {}),
-          ]
+        if (
+          ['SUPER_ADMIN', 'CLUSTER_MANAGER', 'FINANCE_MANAGER', 'QUALITY_INSPECTOR'].includes(
+            user?.role
+          )
+        ) {
+          track(
+            api.get('/production/batches', {
+              params: { limit: 50, ...(clusterParam ? { cluster: clusterParam } : {}) },
+            }),
+            'Production batches',
+            (payload) => {
+              const batches = payload.batches || []
+              const nowMs = Date.now()
+              next.delayedBatches = batches.filter(
+                (batch) =>
+                  ['PLANNED', 'READY', 'IN_PROGRESS', 'ON_HOLD'].includes(batch.status) &&
+                  batch.scheduledEndDate &&
+                  new Date(batch.scheduledEndDate).getTime() < nowMs
+              ).length
+            }
+          )
+        }
+      }
+
+      track(
+        api.get('/inventory/low-stock', {
+          params: {
+            limit: 5,
+            ...(clusterParam ? { cluster: clusterParam } : {}),
+          },
+        }),
+        'Low-stock items',
+        (payload) => {
+          const items = payload.inventory || payload.items || []
+          next.lowStockItems =
+            payload.pagination?.total ?? payload.total ?? items.length
+          next.lowStockList = items
+        }
+      )
 
       await Promise.all(calls)
       if (!cancelled) {
         setMetrics(next)
+        setDashboardError([...new Set(errors)].join(' '))
         setLoading(false)
       }
     }
@@ -186,7 +234,7 @@ export default function Overview() {
     return () => {
       cancelled = true
     }
-  }, [activeWorkspace?.id, isArtisan])
+  }, [activeWorkspace?.id, isArtisan, user?.role])
 
   const pipelineBars = isArtisan
     ? [
@@ -196,10 +244,10 @@ export default function Overview() {
         { label: 'Active', primary: metrics.myAttendance[0]?.status === 'CHECKED_IN' ? 92 : 32, secondary: 48 },
       ]
     : [
-        { label: 'Orders', primary: Math.min(100, Math.max(12, metrics.totalOrders * 12)), secondary: 28 },
-        { label: 'Batches', primary: Math.min(100, Math.max(12, metrics.activeBatches * 14)), secondary: 42 },
-        { label: 'Artisans', primary: Math.min(100, Math.max(16, metrics.totalArtisans * 8)), secondary: 55 },
-        { label: 'Stock Alerts', primary: Math.min(100, Math.max(10, metrics.lowStockItems * 15)), secondary: 20 },
+        { label: 'Orders', primary: Math.min(100, Math.max(12, (metrics.totalOrders || 0) * 12)), secondary: 28 },
+        { label: 'Batches', primary: Math.min(100, Math.max(12, (metrics.activeBatches || 0) * 14)), secondary: 42 },
+        { label: 'Artisans', primary: Math.min(100, Math.max(16, (metrics.totalArtisans || 0) * 8)), secondary: 55 },
+        { label: 'Stock Alerts', primary: Math.min(100, Math.max(10, (metrics.lowStockItems || 0) * 15)), secondary: 20 },
       ]
 
   const latestShift = metrics.myAttendance[0]
@@ -218,11 +266,21 @@ export default function Overview() {
         <button
           type="button"
           className="kt-ov-btn"
-          onClick={() => navigate(isArtisan ? '/attendance' : '/orders')}
+          onClick={() =>
+            navigate(isArtisan ? '/attendance' : isQualityInspector ? '/quality-control' : '/orders')
+          }
         >
-          {isArtisan ? 'Open Shift Attendance' : `Review Orders · ${metrics.totalOrders}`}
+          {isArtisan
+            ? 'Open Shift Attendance'
+            : isQualityInspector
+              ? 'Review Quality Queue'
+              : `Review Orders · ${metrics.totalOrders ?? '—'}`}
         </button>
       </header>
+
+      {dashboardError && (
+        <AlertBanner tone="error" message={`Some dashboard data could not be loaded. ${dashboardError}`} />
+      )}
 
       <section className="kt-ov-kpis" aria-label="Cluster snapshot">
         {isArtisan ? (
@@ -234,7 +292,7 @@ export default function Overview() {
             </article>
             <article className="kt-ov-stat">
               <span>MY ASSIGNMENTS · என் வேலை</span>
-              <b>{loading ? '—' : metrics.activeBatches}</b>
+              <b>{loading ? '—' : metrics.activeBatches ?? '—'}</b>
               <small>Production batch allocations</small>
             </article>
             <article className="kt-ov-stat">
@@ -244,7 +302,7 @@ export default function Overview() {
             </article>
             <article className="kt-ov-stat">
               <span>LOW STOCK ALERTS · குறைந்த பொருள்</span>
-              <b>{loading ? '—' : metrics.lowStockItems}</b>
+              <b>{loading ? '—' : metrics.lowStockItems ?? '—'}</b>
               <small>Cluster materials below reorder</small>
             </article>
             <article className="kt-ov-stat">
@@ -257,28 +315,32 @@ export default function Overview() {
           <>
             <article className="kt-ov-stat">
               <span>ACTIVE ORDERS</span>
-              <b>{loading ? '—' : metrics.totalOrders}</b>
+              <b>{loading ? '—' : metrics.totalOrders ?? '—'}</b>
               <small>Customer fulfillment queue</small>
             </article>
             <article className="kt-ov-stat">
               <span>PRODUCTION BATCHES</span>
-              <b>{loading ? '—' : metrics.activeBatches}</b>
+              <b>{loading ? '—' : metrics.activeBatches ?? '—'}</b>
               <small>Planned, ready &amp; in-progress runs</small>
             </article>
             <article className="kt-ov-stat">
               <span>ARTISAN WORKFORCE</span>
-              <b>{loading ? '—' : metrics.totalArtisans}</b>
+              <b>{loading ? '—' : metrics.totalArtisans ?? '—'}</b>
               <small>Registered cluster makers</small>
             </article>
             <article className="kt-ov-stat">
               <span>LOW STOCK ALERTS</span>
-              <b>{loading ? '—' : metrics.lowStockItems}</b>
+              <b>{loading ? '—' : metrics.lowStockItems ?? '—'}</b>
               <small>Raw materials below reorder</small>
             </article>
             <article className="kt-ov-stat">
               <span>PENDING APPROVALS</span>
-              <b>{loading ? '—' : metrics.pendingPOs + metrics.pendingCorrections}</b>
-              <small>POs &amp; attendance corrections</small>
+              <b>
+                {loading
+                  ? '—'
+                  : metrics.pendingPOs + metrics.pendingCorrections + metrics.pendingPayments}
+              </b>
+              <small>POs, corrections &amp; payments</small>
             </article>
           </>
         )}
@@ -291,8 +353,8 @@ export default function Overview() {
             {loading
               ? 'Loading…'
               : isArtisan
-                ? `${metrics.activeBatches} assignments`
-                : `${metrics.totalArtisans} artisans`}
+                ? `${metrics.activeBatches ?? '—'} assignments`
+                : `${metrics.totalArtisans ?? '—'} artisans`}
             <small> · {formatUserRole(user?.role)}</small>
           </b>
           <em>
@@ -347,7 +409,7 @@ export default function Overview() {
             if (!loading && metrics.delayedBatches > 0)
               alerts.push({ key: 'delayed', label: 'Delayed production batches past due date', count: metrics.delayedBatches, path: '/production', badge: 'DELAYED' })
             if (!loading && qcPending > 0)
-              alerts.push({ key: 'qc', label: 'Batches awaiting QC inspection', count: qcPending, path: '/qc', badge: 'QC QUEUE' })
+              alerts.push({ key: 'qc', label: 'Batches awaiting QC inspection', count: qcPending, path: '/quality-control', badge: 'QC QUEUE' })
             if (!loading && metrics.pendingPOs > 0)
               alerts.push({ key: 'po', label: 'Purchase Orders awaiting approval', count: metrics.pendingPOs, path: '/procurement', badge: 'APPROVAL' })
             if (!loading && metrics.pendingPayments > 0)

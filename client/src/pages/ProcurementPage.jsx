@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useOutletContext } from 'react-router-dom'
 import api from '../api/client.js'
+import { getWorkspaceClusterParams } from '../utils/workspace.js'
 import { fireConfetti } from '../components/ConfettiCannon.jsx'
 import {
   AlertBanner,
@@ -17,11 +19,13 @@ import { useAuth } from '../context/AuthContext.jsx'
 
 export default function ProcurementPage() {
   const { user } = useAuth()
+  const { activeWorkspace } = useOutletContext() || {}
   const canManage = isManagerOrAdmin(user?.role)
   const canApprove = user?.role === 'SUPER_ADMIN' || user?.role === 'FINANCE_MANAGER'
 
   const [tab, setTab] = useState('pos')
   const [error, setError] = useState('')
+  const [suggestionError, setSuggestionError] = useState('')
   const [notice, setNotice] = useState('')
 
   const [pos, setPos] = useState([])
@@ -40,7 +44,7 @@ export default function ProcurementPage() {
     cluster: '',
     expectedDeliveryDate: '',
     notes: '',
-    items: [{ rawMaterial: '', quantity: 10, unitPrice: 100, taxPercentage: 0 }],
+    items: [{ rawMaterial: '', quantity: 10, unitPrice: '', taxPercentage: 0 }],
   })
 
   const [receiveTarget, setReceiveTarget] = useState(null)
@@ -63,7 +67,7 @@ export default function ProcurementPage() {
     setError('')
     try {
       if (tab === 'pos') {
-        const params = { page, limit: 12 }
+        const params = { page, limit: 12, ...getWorkspaceClusterParams(activeWorkspace) }
         if (statusFilter) params.status = statusFilter
         const { data } = await api.get('/purchase-orders', { params })
         setPos(data?.data?.purchaseOrders || [])
@@ -78,7 +82,7 @@ export default function ProcurementPage() {
     } finally {
       setLoading(false)
     }
-  }, [tab, page, statusFilter])
+  }, [tab, page, statusFilter, activeWorkspace?.id])
 
   useEffect(() => {
     loadData()
@@ -86,18 +90,42 @@ export default function ProcurementPage() {
 
   useEffect(() => {
     if (!canManage) return
+    let cancelled = false
+    setSuggestionError('')
+    setSuggestions([])
+
     Promise.all([
-      api.get('/suppliers', { params: { limit: 100, isActive: true } }).catch(() => null),
-      api.get('/clusters', { params: { limit: 50, isActive: true } }).catch(() => null),
-      api.get('/raw-materials', { params: { limit: 100 } }).catch(() => null),
-      api.get('/inventory/procurement-suggestions', { params: { limit: 10 } }).catch(() => null),
-    ]).then(([sRes, cRes, rmRes, sugRes]) => {
-      if (sRes) setSuppliers(sRes.data?.data?.suppliers || [])
-      if (cRes) setClusters(cRes.data?.data?.clusters || [])
-      if (rmRes) setRawMaterials(rmRes.data?.data?.rawMaterials || [])
-      if (sugRes) setSuggestions(sugRes.data?.data?.suggestions || [])
-    })
-  }, [canManage])
+      api.get('/suppliers', { params: { limit: 100, isActive: true } }),
+      api.get('/clusters', { params: { limit: 50, isActive: true } }),
+      api.get('/raw-materials', { params: { limit: 100 } }),
+    ])
+      .then(([sRes, cRes, rmRes]) => {
+        if (cancelled) return
+        setSuppliers(sRes.data?.data?.suppliers || [])
+        setClusters(cRes.data?.data?.clusters || [])
+        setRawMaterials(rmRes.data?.data?.rawMaterials || [])
+      })
+      .catch((err) => setError(extractErrorMessage(err, 'Failed to load procurement form data.')))
+
+    api
+      .get('/inventory/procurement-suggestions', {
+        params: { limit: 10, ...getWorkspaceClusterParams(activeWorkspace) },
+      })
+      .then(({ data }) => {
+        if (!cancelled) setSuggestions(data?.data?.suggestions || [])
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setSuggestionError(
+            extractErrorMessage(err, 'Failed to load procurement suggestions.')
+          )
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [canManage, activeWorkspace?.id])
 
   const handleCreatePO = async (e) => {
     e.preventDefault()
@@ -241,10 +269,10 @@ export default function ProcurementPage() {
                   onClick={() => {
                     setPoForm({
                       supplier: suppliers[0]?._id || '',
-                      cluster: clusters[0]?._id || '',
+                      cluster: getWorkspaceClusterParams(activeWorkspace).cluster || clusters[0]?._id || '',
                       expectedDeliveryDate: '',
                       notes: '',
-                      items: [{ rawMaterial: rawMaterials[0]?._id || '', quantity: 10, unitPrice: 100, taxPercentage: 0 }],
+                      items: [{ rawMaterial: rawMaterials[0]?._id || '', quantity: 10, unitPrice: '', taxPercentage: 0 }],
                     })
                     setPoModal(true)
                   }}
@@ -263,7 +291,7 @@ export default function ProcurementPage() {
                       phoneNumber: '',
                       email: '',
                       paymentTerms: '',
-                      cluster: clusters[0]?._id || '',
+                      cluster: getWorkspaceClusterParams(activeWorkspace).cluster || clusters[0]?._id || '',
                     })
                     setSupModal(true)
                   }}
@@ -276,7 +304,14 @@ export default function ProcurementPage() {
         }
       />
 
-      <AlertBanner tone="error" message={error} onClose={() => setError('')} />
+      <AlertBanner
+        tone="error"
+        message={[error, suggestionError].filter(Boolean).join(' ')}
+        onClose={() => {
+          setError('')
+          setSuggestionError('')
+        }}
+      />
       <AlertBanner tone="success" message={notice} onClose={() => setNotice('')} />
 
       <div className="kt-tabs">
@@ -326,7 +361,7 @@ export default function ProcurementPage() {
                   >
                     <div>
                       <div style={{ fontWeight: 600, fontSize: 13 }}>
-                        {sug.rawMaterial?.name || 'Raw Material'}{' '}
+                        {sug.rawMaterial?.materialName || sug.rawMaterial?.name || 'Raw Material'}{' '}
                         <StatusBadge value={sug.urgency} />
                       </div>
                       <div style={{ fontSize: 12, opacity: 0.8 }}>
@@ -339,14 +374,21 @@ export default function ProcurementPage() {
                       onClick={() => {
                         setPoForm({
                           supplier: suppliers[0]?._id || '',
-                          cluster: sug.cluster?._id || sug.cluster || clusters[0]?._id || '',
+                          cluster:
+                            sug.cluster?._id ||
+                            sug.cluster ||
+                            getWorkspaceClusterParams(activeWorkspace).cluster ||
+                            clusters[0]?._id ||
+                            '',
                           expectedDeliveryDate: '',
-                          notes: `Auto-suggested for ${sug.rawMaterial?.name || 'low stock'}`,
+                          notes: `Auto-suggested for ${
+                            sug.rawMaterial?.materialName || sug.rawMaterial?.name || 'low stock'
+                          }`,
                           items: [
                             {
                               rawMaterial: sug.rawMaterial?._id || sug.rawMaterial || '',
-                              quantity: sug.suggestedOrderQuantity || 10,
-                              unitPrice: 100,
+                              quantity: sug.suggestedOrderQuantity,
+                              unitPrice: '',
                               taxPercentage: 0,
                             },
                           ],

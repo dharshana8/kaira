@@ -642,4 +642,16 @@ describe('QC Inspection History Tests', () => {
     });
     assert.equal(writeRes.status, 403);
   });
+
+  it('8. Plan approval is blocked until every batch passes QC', async () => {
+    const { planId, orderId } = await createBatchAtQcPending();
+    const response = await apiRequest(`/api/quality-control/plans/${planId}/approve`, {
+      method: 'PATCH',
+      token: qualityToken,
+    });
+
+    assert.equal(response.status, 409, JSON.stringify(response.data));
+    assert.match(response.data.message, /All production batches must be QC-approved/);
+    assert.equal((await Order.findById(orderId)).status, 'PROCESSING');
+  });
 });

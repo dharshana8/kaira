@@ -26,6 +26,34 @@ const paymentRecordSchema = new mongoose.Schema(
     presentDays: { type: Number, default: 0, min: 0 },
     halfDays: { type: Number, default: 0, min: 0 },
     totalNetMinutes: { type: Number, default: 0, min: 0 },
+    productionAllocations: {
+      type: [
+        new mongoose.Schema(
+          {
+            productionProgress: {
+              type: mongoose.Schema.Types.ObjectId,
+              ref: 'ProductionProgress',
+              required: true,
+            },
+            productionBatch: {
+              type: mongoose.Schema.Types.ObjectId,
+              ref: 'ProductionBatch',
+              required: true,
+            },
+            qcInspection: {
+              type: mongoose.Schema.Types.ObjectId,
+              ref: 'QCInspection',
+              required: true,
+            },
+            quantity: { type: Number, required: true, min: 1 },
+            rateAmount: { type: Number, required: true, min: 0 },
+            amount: { type: Number, required: true, min: 0 },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
     // Wage calculation
     wageRate: { type: mongoose.Schema.Types.ObjectId, ref: 'WageRate', default: null },
     rateAmount: { type: Number, default: 0, min: 0 },
@@ -44,6 +72,8 @@ const paymentRecordSchema = new mongoose.Schema(
     approvedAt: { type: Date, default: null },
     paidAt: { type: Date, default: null },
     paidBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    cancelledAt: { type: Date, default: null },
+    cancelledBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
@@ -72,3 +102,36 @@ paymentRecordSchema.index(
 );
 
 export const PaymentRecord = mongoose.model('PaymentRecord', paymentRecordSchema);
+
+const paymentProductionAllocationSchema = new mongoose.Schema(
+  {
+    productionProgress: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'ProductionProgress',
+      required: true,
+    },
+    paymentRecord: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'PaymentRecord',
+      required: true,
+    },
+    quantity: { type: Number, required: true, min: 1 },
+    createdBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+    },
+  },
+  { timestamps: true }
+);
+
+paymentProductionAllocationSchema.index(
+  { productionProgress: 1 },
+  { unique: true, name: 'unique_paid_production_progress' }
+);
+paymentProductionAllocationSchema.index({ paymentRecord: 1 });
+
+export const PaymentProductionAllocation = mongoose.model(
+  'PaymentProductionAllocation',
+  paymentProductionAllocationSchema
+);

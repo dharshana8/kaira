@@ -2,12 +2,15 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import api from '../api/client.js'
+import { getAccessibleSections } from '../auth/permissions.js'
 import { formatUserRole, useAuth } from '../context/AuthContext.jsx'
+import { AlertBanner, extractErrorMessage } from './ErpUI.jsx'
+import { DEFAULT_WORKSPACE_ID, getWorkspaceClusterParams } from '../utils/workspace.js'
 import { AppSidebarNav, KOTTRAVAI_SECTIONS } from './AppSidebarNav.jsx'
 import { fireConfetti } from './ConfettiCannon.jsx'
 
 const DEFAULT_WORKSPACE = {
-  id: 'kottravai-default',
+  id: DEFAULT_WORKSPACE_ID,
   name: 'Kottravai Cluster',
   meta: 'Manufacturing workspace',
   mono: 'KC',
@@ -21,7 +24,7 @@ function makeMono(name = 'Kottravai Cluster') {
 }
 
 const NAV_ORDER = [
-  '/overview', '/orders', '/customers', '/production', '/quality-control',
+  '/overview', '/copilot', '/ml-insights', '/orders', '/customers', '/production', '/quality-control',
   '/inventory', '/procurement', '/artisans', '/attendance', '/payments',
 ]
 
@@ -68,18 +71,27 @@ export default function DashboardLayout() {
   const [workspaces, setWorkspaces] = useState([DEFAULT_WORKSPACE])
   const [workspaceId, setWorkspaceId] = useState(DEFAULT_WORKSPACE.id)
   const [lowStockCount, setLowStockCount] = useState(0)
+  const [workspaceError, setWorkspaceError] = useState('')
+  const [stockError, setStockError] = useState('')
+  const activeWorkspace =
+    workspaces.find((w) => w.id === workspaceId) || workspaces[0] || DEFAULT_WORKSPACE
 
   const activeItem = useMemo(() => {
-    const all = KOTTRAVAI_SECTIONS.flatMap((s) => s.items)
-    return all.find((item) => location.pathname.startsWith(item.path)) || all[0]
-  }, [location.pathname])
+    const all = getAccessibleSections(KOTTRAVAI_SECTIONS, user?.role).flatMap((s) => s.items)
+    return all.find((item) => location.pathname.startsWith(item.path)) || all[0] || {
+      id: 'overview',
+      label: 'Overview',
+      path: '/overview',
+    }
+  }, [location.pathname, user?.role])
 
   const activeSection = useMemo(() => {
+    const visibleSections = getAccessibleSections(KOTTRAVAI_SECTIONS, user?.role)
     return (
-      KOTTRAVAI_SECTIONS.find((s) => s.items.some((i) => i.id === activeItem.id))?.label ||
+      visibleSections.find((s) => s.items.some((i) => i.id === activeItem.id))?.label ||
       'WORKSPACE'
     )
-  }, [activeItem.id])
+  }, [activeItem.id, user?.role])
 
   useEffect(() => {
     if (sessionStorage.getItem('kottravai_just_logged_in') === '1') {
@@ -94,61 +106,73 @@ export default function DashboardLayout() {
   useEffect(() => {
     let cancelled = false
 
-    async function loadSidebarMeta() {
-      const requests = []
+    async function loadWorkspaces() {
+      try {
+        let clusters = []
+        if (user?.role === 'SUPER_ADMIN' || user?.role === 'CLUSTER_MANAGER') {
+          const { data } = await api.get('/clusters', { params: { limit: 50, isActive: true } })
+          clusters = data?.data?.clusters || []
+        } else if (['FINANCE_MANAGER', 'QUALITY_INSPECTOR'].includes(user?.role)) {
+          const { data } = await api.get('/artisans/me')
+          clusters = data?.data?.clusters || []
+        }
 
-      if (user?.role === 'SUPER_ADMIN' || user?.role === 'CLUSTER_MANAGER') {
-        requests.push(
-          api
-            .get('/clusters', { params: { limit: 10, isActive: true } })
-            .then(({ data }) => {
-              const list = data?.data?.clusters || []
-              if (!cancelled && list.length > 0) {
-                const mapped = list.map((c) => ({
-                  id: c._id,
-                  name: c.clusterName || c.name || 'Cluster',
-                  meta:
-                    [c.village, c.district, c.state].filter(Boolean).join(', ') ||
-                    c.clusterCode ||
-                    'Manufacturing workspace',
-                  mono: makeMono(c.clusterName || c.name || 'KC'),
-                }))
-                setWorkspaces(mapped)
-                setWorkspaceId((prev) =>
-                  mapped.some((w) => w.id === prev) ? prev : mapped[0].id
-                )
-              }
-            })
-            .catch(() => {})
-        )
+        const mapped = clusters.map((cluster) => ({
+          id: cluster._id,
+          name: cluster.clusterName || cluster.name || 'Cluster',
+          meta:
+            [cluster.village, cluster.district, cluster.state].filter(Boolean).join(', ') ||
+            cluster.clusterCode ||
+            'Manufacturing workspace',
+          mono: makeMono(cluster.clusterName || cluster.name || 'KC'),
+        }))
+        if (!cancelled && mapped.length > 0) {
+          setWorkspaces(mapped)
+          setWorkspaceId((prev) =>
+            mapped.some((workspace) => workspace.id === prev) ? prev : mapped[0].id
+          )
+        }
+        if (!cancelled) setWorkspaceError('')
+      } catch (err) {
+        if (!cancelled) {
+          setWorkspaces([DEFAULT_WORKSPACE])
+          setWorkspaceError(extractErrorMessage(err, 'Failed to load cluster workspaces.'))
+        }
       }
-
-      requests.push(
-        api
-          .get('/inventory/low-stock', { params: { limit: 1 } })
-          .then(({ data }) => {
-            const total =
-              data?.data?.pagination?.total ??
-              data?.data?.total ??
-              data?.data?.inventory?.length ??
-              data?.data?.items?.length ??
-              0
-            if (!cancelled) setLowStockCount(Number(total) || 0)
-          })
-          .catch(() => {})
-      )
-
-      await Promise.all(requests)
     }
 
-    loadSidebarMeta()
+    loadWorkspaces()
     return () => {
       cancelled = true
     }
   }, [user?.role])
 
-  const activeWorkspace =
-    workspaces.find((w) => w.id === workspaceId) || workspaces[0] || DEFAULT_WORKSPACE
+  useEffect(() => {
+    let cancelled = false
+    api
+      .get('/inventory/low-stock', {
+        params: { limit: 1, ...getWorkspaceClusterParams(activeWorkspace) },
+      })
+      .then(({ data }) => {
+        const total =
+          data?.data?.pagination?.total ??
+          data?.data?.total ??
+          data?.data?.inventory?.length ??
+          data?.data?.items?.length ??
+          0
+        if (!cancelled) setLowStockCount(Number(total) || 0)
+        if (!cancelled) setStockError('')
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setLowStockCount(0)
+          setStockError(extractErrorMessage(err, 'Failed to load low-stock summary.'))
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeWorkspace?.id])
 
   const handleNavigate = (item) => {
     if (item?.path) {
@@ -168,7 +192,7 @@ export default function DashboardLayout() {
         workspaces={workspaces}
         workspaceId={workspaceId}
         onWorkspaceChange={setWorkspaceId}
-        sections={KOTTRAVAI_SECTIONS}
+        sections={getAccessibleSections(KOTTRAVAI_SECTIONS, user?.role)}
         activeId={activeItem.id}
         badges={lowStockCount > 0 ? { inventory: lowStockCount } : {}}
         user={{
@@ -203,6 +227,19 @@ export default function DashboardLayout() {
             <span className="kt-topbar-role">{formatUserRole(user?.role)}</span>
           </div>
         </header>
+
+        {(workspaceError || stockError) && (
+          <div style={{ padding: '8px 16px 0' }}>
+            <AlertBanner
+              tone="error"
+              message={[workspaceError, stockError].filter(Boolean).join(' ')}
+              onClose={() => {
+                setWorkspaceError('')
+                setStockError('')
+              }}
+            />
+          </div>
+        )}
 
         <main className="kt-main">
           <AnimatePresence mode="sync" initial={false}>
@@ -319,13 +356,15 @@ const shellCss = `
   flex: 1;
   min-width: 0;
   position: relative;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   margin: 0;
   padding: 0;
   perspective: 1200px;
 }
 .kt-main > * {
   padding: 28px 40px 80px;
+  overflow-y: auto;
 }
 @media (max-width: 860px) {
   .kt-shell {
@@ -342,6 +381,10 @@ const shellCss = `
     display: none;
   }
   .kt-main {
+    padding: 0;
+    min-height: calc(100vh - 50px);
+  }
+  .kt-main > * {
     padding: 20px 16px 60px;
   }
 }

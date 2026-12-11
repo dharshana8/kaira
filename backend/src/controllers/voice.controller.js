@@ -11,6 +11,7 @@
  */
 
 import { processVoiceMessage, synthesizeSpeech } from '../services/voice.service.js';
+import { getCopilotInsights, generateCopilotAnswer } from '../services/copilot.service.js';
 import { AppError } from '../utils/appError.js';
 
 const MAX_TEXT_LENGTH = 500;
@@ -85,10 +86,35 @@ export async function processMessageHandler(req, res, next) {
     const lang = language === 'en' ? 'en' : 'ta';
     const safeState = sanitizeConversationState(conversationState);
 
-    const result = await processVoiceMessage(
+    let result = await processVoiceMessage(
       { text: text.trim(), conversationState: safeState, language: lang },
       req.user
     );
+
+    // Keep the allowlisted voice command engine as the source of truth for
+    // mutations. For open-ended questions it can safely fall back to the
+    // read-only Gemini Copilot, using only role-filtered verified facts.
+    const geminiApiKey = req.app.get('geminiApiKey');
+    if (result.intent === 'UNKNOWN' && geminiApiKey) {
+      const insights = await getCopilotInsights(req.user);
+      const question = lang === 'ta'
+        ? `${text.trim()}\n\nஇந்த பயனர் கிராமப்புற தமிழில் பேசுகிறார். பேச்சுத் தமிழ், வட்டார வழக்கு, ரோமானிய எழுத்தில் எழுதப்பட்ட தமிழ் ஆகியவற்றை புரிந்து கொண்டு, எளிய இயல்பான தமிழில் மட்டும் பதில் அளிக்கவும். ஆங்கில தொழில்நுட்ப சொற்கள் அவசியமானால் மட்டும் பயன்படுத்தவும்.`
+        : text.trim();
+      const answer = await generateCopilotAnswer({
+        question,
+        history: [],
+        insights,
+        apiKey: geminiApiKey,
+        model: req.app.get('geminiModel'),
+        fetchFn: req.app.get('geminiFetchFn') || fetch,
+      });
+      result = {
+        ...result,
+        response: answer,
+        intent: 'AI_COPILOT',
+        conversationState: { status: 'IDLE', intent: null, collected: {} },
+      };
+    }
 
     return res.status(200).json({
       success: true,

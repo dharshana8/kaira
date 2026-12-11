@@ -370,6 +370,9 @@ export async function updateUserStatus(userId, payload, requester) {
   if (target._id.toString() === requester._id.toString() && (payload?.isActive === false || payload?.approvalStatus === 'DENIED')) {
     throw new AppError('You cannot deactivate your own Super Admin account.', 400);
   }
+  if (target._id.toString() === requester._id.toString() && payload?.role && payload.role !== 'SUPER_ADMIN') {
+    throw new AppError('You cannot demote your own Super Admin role.', 400);
+  }
   if (typeof payload?.approvalGreeting === 'string') {
     target.approvalGreeting = payload.approvalGreeting.trim().slice(0, 300);
   }

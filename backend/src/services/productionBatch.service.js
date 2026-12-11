@@ -163,6 +163,7 @@ export async function createProductionBatch(payload, requester) {
 export async function listProductionBatches(query, requester) {
   const { page, limit, skip } = parsePagination(query);
   const filter = {};
+  let managedClusterIds = null;
 
   if (requester.role === 'ARTISAN') {
     const artisan = await Artisan.findOne({ user: requester._id }).select('_id');
@@ -173,6 +174,7 @@ export async function listProductionBatches(query, requester) {
     filter._id = { $in: assignments.map((a) => a.productionBatch) };
   } else if (requester.role === 'CLUSTER_MANAGER') {
     const managed = await Cluster.find({ manager: requester._id }).select('_id');
+    managedClusterIds = managed.map((cluster) => cluster._id.toString());
     filter.cluster = { $in: managed.map((c) => c._id) };
   } else if (
     requester.role !== 'SUPER_ADMIN' &&
@@ -180,6 +182,14 @@ export async function listProductionBatches(query, requester) {
     requester.role !== 'QUALITY_INSPECTOR'
   ) {
     throw new AppError('Access denied. Insufficient permissions.', 403);
+  }
+
+  if (query.cluster) {
+    validateObjectId(query.cluster, 'cluster ID');
+    if (managedClusterIds && !managedClusterIds.includes(String(query.cluster))) {
+      throw new AppError('Access denied. Cannot list batches from another cluster.', 403);
+    }
+    filter.cluster = query.cluster;
   }
 
   if (query.productionPlan) {

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useOutletContext } from 'react-router-dom'
 import api from '../api/client.js'
+import { getWorkspaceClusterParams } from '../utils/workspace.js'
 import {
   AlertBanner,
   EmptyState,
@@ -18,6 +20,7 @@ const DEFECT_SEVERITIES = ['MINOR', 'MAJOR', 'CRITICAL']
 
 export default function QualityControlPage() {
   const { user } = useAuth()
+  const { activeWorkspace } = useOutletContext() || {}
   const canWrite =
     user?.role === 'SUPER_ADMIN' ||
     user?.role === 'CLUSTER_MANAGER' ||
@@ -61,27 +64,35 @@ export default function QualityControlPage() {
 
   const loadStats = useCallback(async () => {
     try {
-      const { data } = await api.get('/quality-control/stats')
+      const { data } = await api.get('/quality-control/stats', {
+        params: getWorkspaceClusterParams(activeWorkspace),
+      })
       setStats(data?.data || null)
     } catch (err) {
       setError(extractErrorMessage(err, 'Failed to load QC statistics.'))
     }
-  }, [])
+  }, [activeWorkspace?.id])
 
   const loadQueue = useCallback(async () => {
     setLoading(true)
     try {
       if (tab === 'batches' || tab === 'plans') {
-        const { data } = await api.get('/quality-control/queue', { params: { page, limit: 15 } })
+        const { data } = await api.get('/quality-control/queue', {
+          params: { page, limit: 15, ...getWorkspaceClusterParams(activeWorkspace) },
+        })
         setBatches(data?.data?.batches || [])
         setPlans(data?.data?.plans || [])
         setPagination(data?.data?.pagination || null)
       } else if (tab === 'inspections') {
-        const { data } = await api.get('/quality-control/inspections', { params: { page, limit: 15 } })
+        const { data } = await api.get('/quality-control/inspections', {
+          params: { page, limit: 15, ...getWorkspaceClusterParams(activeWorkspace) },
+        })
         setInspections(data?.data?.inspections || [])
         setPagination(data?.data?.pagination || null)
       } else if (tab === 'delivery') {
-        const { data } = await api.get('/delivery-eligibility', { params: { page, limit: 15 } })
+        const { data } = await api.get('/delivery-eligibility', {
+          params: { page, limit: 15, ...getWorkspaceClusterParams(activeWorkspace) },
+        })
         setEligibilityResults(data?.data?.results || [])
         setPagination(data?.data?.pagination || null)
       }
@@ -90,7 +101,7 @@ export default function QualityControlPage() {
     } finally {
       setLoading(false)
     }
-  }, [tab, page])
+  }, [tab, page, activeWorkspace?.id])
 
   useEffect(() => {
     loadStats()
@@ -276,8 +287,10 @@ export default function QualityControlPage() {
                   <th>Product</th>
                   <th>Inspected / Accepted / Rejected</th>
                   <th>Decision</th>
+                  <th>Defects / Rework</th>
                   <th>Inspector</th>
                   <th>Date</th>
+                  {canWrite && <th>Actions</th>}
                 </tr>
               </thead>
               <tbody>
@@ -293,8 +306,40 @@ export default function QualityControlPage() {
                       {insp.inspectedQuantity} / <span style={{ color: '#1b5e34' }}>{insp.acceptedQuantity}</span> / <span style={{ color: '#b4232f' }}>{insp.rejectedQuantity}</span>
                     </td>
                     <td><StatusBadge value={insp.decision} /></td>
+                    <td>
+                      {(insp.defectDetails || []).length
+                        ? insp.defectDetails.map((defect) =>
+                            `${defect.defectType} (${defect.affectedQuantity}, ${defect.severity})`
+                          ).join(', ')
+                        : '—'}
+                      {insp.reworkedQuantity > 0 && (
+                        <span className="kt-cell-sub">{insp.reworkedQuantity} reworked</span>
+                      )}
+                    </td>
                     <td>{insp.inspector?.name || '—'}</td>
                     <td>{formatDateTime(insp.inspectionDate)}</td>
+                    {canWrite && (
+                      <td>
+                        {insp.productionBatch?.status === 'QC_PENDING' ? (
+                          <div className="kt-actions">
+                            <button
+                              type="button"
+                              className="kt-btn kt-btn-primary kt-btn-sm"
+                              onClick={() => openAction('batch', insp.productionBatch._id, 'approve')}
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              className="kt-btn kt-btn-danger kt-btn-sm"
+                              onClick={() => openAction('batch', insp.productionBatch._id, 'reject')}
+                            >
+                              Rework
+                            </button>
+                          </div>
+                        ) : '—'}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

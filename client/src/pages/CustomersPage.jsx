@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useOutletContext } from 'react-router-dom'
 import api from '../api/client.js'
+import { getWorkspaceClusterParams } from '../utils/workspace.js'
 import {
   AlertBanner,
   EmptyState,
@@ -34,6 +36,7 @@ const EMPTY_FORM = {
 
 export default function CustomersPage() {
   const { user } = useAuth()
+  const { activeWorkspace } = useOutletContext() || {}
   const canEdit = isManagerOrAdmin(user?.role)
 
   const [customers, setCustomers] = useState([])
@@ -61,7 +64,7 @@ export default function CustomersPage() {
     setLoading(true)
     setError('')
     try {
-      const params = { page, limit: 12 }
+      const params = { page, limit: 12, ...getWorkspaceClusterParams(activeWorkspace) }
       if (search.trim()) params.search = search.trim()
       if (typeFilter) params.customerType = typeFilter
       if (activeFilter !== '') params.isActive = activeFilter
@@ -73,7 +76,7 @@ export default function CustomersPage() {
     } finally {
       setLoading(false)
     }
-  }, [page, search, typeFilter, activeFilter])
+  }, [page, search, typeFilter, activeFilter, activeWorkspace?.id])
 
   useEffect(() => {
     loadCustomers()
@@ -84,12 +87,15 @@ export default function CustomersPage() {
     api
       .get('/clusters', { params: { limit: 50, isActive: true } })
       .then(({ data }) => setClusters(data?.data?.clusters || []))
-      .catch(() => {})
+      .catch((err) => setError(extractErrorMessage(err, 'Failed to load customer form clusters.')))
   }, [canEdit])
 
   const openCreate = () => {
     setEditing(null)
-    setForm({ ...EMPTY_FORM, cluster: clusters[0]?._id || '' })
+    setForm({
+      ...EMPTY_FORM,
+      cluster: getWorkspaceClusterParams(activeWorkspace).cluster || clusters[0]?._id || '',
+    })
     setModalOpen(true)
   }
 

@@ -14,6 +14,7 @@ import {
   formatDate,
 } from '../components/ErpUI.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
+import { DEFAULT_WORKSPACE_ID, getWorkspaceClusterParams } from '../utils/workspace.js'
 
 // ─── card data ────────────────────────────────────────────────────────────────
 const CARDS = [
@@ -251,6 +252,7 @@ export default function PaymentsPage() {
     user?.role === 'CLUSTER_MANAGER' ||
     user?.role === 'FINANCE_MANAGER'
   const canManageWageRates = user?.role === 'SUPER_ADMIN' || user?.role === 'CLUSTER_MANAGER'
+  const canGeneratePayroll = canManageWageRates || user?.role === 'FINANCE_MANAGER'
 
   const [tab, setTab] = useState('payments')
   const [error, setError] = useState('')
@@ -277,6 +279,7 @@ export default function PaymentsPage() {
 
   // Create payment modal
   const [showPayModal, setShowPayModal] = useState(false)
+  const [bulkMode, setBulkMode] = useState(false)
   const [payForm, setPayForm] = useState({
     artisan: '',
     cluster: '',
@@ -304,18 +307,21 @@ export default function PaymentsPage() {
 
   const loadSummary = useCallback(async () => {
     try {
-      const { data } = await api.get('/payments/summary')
+      const { data } = await api.get('/payments/summary', {
+        params: getWorkspaceClusterParams(activeWorkspace),
+      })
       setSummary(data?.data || null)
-    } catch {
-      // non-fatal
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to load payment summary.'))
     }
-  }, [])
+  }, [activeWorkspace?.id])
 
   const loadPayments = useCallback(async () => {
     setLoading(true)
     try {
       const params = { page: payPage, limit: 15 }
       if (payStatusFilter) params.status = payStatusFilter
+      Object.assign(params, getWorkspaceClusterParams(activeWorkspace))
       const { data } = await api.get('/payments', { params })
       setPayments(data?.data?.payments || [])
       setPayPagination(data?.data?.pagination || null)
@@ -324,13 +330,17 @@ export default function PaymentsPage() {
     } finally {
       setLoading(false)
     }
-  }, [payPage, payStatusFilter])
+  }, [payPage, payStatusFilter, activeWorkspace?.id])
 
   const loadWageRates = useCallback(async () => {
     setLoading(true)
     try {
       const { data } = await api.get('/payments/wage-rates', {
-        params: { page: wageRatePage, limit: 15 },
+        params: {
+          page: wageRatePage,
+          limit: 15,
+          ...getWorkspaceClusterParams(activeWorkspace),
+        },
       })
       setWageRates(data?.data?.rates || [])
       setWageRatePagination(data?.data?.pagination || null)
@@ -339,15 +349,22 @@ export default function PaymentsPage() {
     } finally {
       setLoading(false)
     }
-  }, [wageRatePage])
+  }, [wageRatePage, activeWorkspace?.id])
 
   useEffect(() => {
     loadSummary()
-    api
-      .get('/clusters', { params: { limit: 50, isActive: true } })
-      .then(({ data }) => setClusters(data?.data?.clusters || []))
-      .catch(() => {})
-  }, [loadSummary])
+    if (canManageWageRates) {
+      api
+        .get('/clusters', { params: { limit: 50, isActive: true } })
+        .then(({ data }) => setClusters(data?.data?.clusters || []))
+        .catch((err) => setError(extractErrorMessage(err, 'Failed to load clusters.')))
+    } else if (user?.role === 'FINANCE_MANAGER') {
+      api
+        .get('/artisans/me')
+        .then(({ data }) => setClusters(data?.data?.clusters || []))
+        .catch((err) => setError(extractErrorMessage(err, 'Failed to load payroll clusters.')))
+    }
+  }, [loadSummary, canManageWageRates, user?.role])
 
   useEffect(() => {
     if (tab === 'payments') loadPayments()
@@ -357,12 +374,16 @@ export default function PaymentsPage() {
   // Load artisans when cluster is selected in form
   useEffect(() => {
     const clusterId = showPayModal ? payForm.cluster : showWageModal ? wageForm.cluster : ''
-    if (!clusterId) { setArtisans([]); return }
+    const needsArtisans = canManageWageRates && (showWageModal || (showPayModal && !bulkMode))
+    if (!clusterId || !needsArtisans) { setArtisans([]); return }
     api
       .get(`/clusters/${clusterId}/artisans`, { params: { limit: 100 } })
       .then(({ data }) => setArtisans(data?.data?.artisans || []))
-      .catch(() => setArtisans([]))
-  }, [payForm.cluster, wageForm.cluster, showPayModal, showWageModal])
+      .catch((err) => {
+        setArtisans([])
+        setError(extractErrorMessage(err, 'Failed to load artisans.'))
+      })
+  }, [payForm.cluster, wageForm.cluster, showPayModal, showWageModal, bulkMode, canManageWageRates])
 
   const handleApprove = async (id, e) => {
     setError('')
@@ -395,24 +416,69 @@ export default function PaymentsPage() {
     }
   }
 
+  const handleCancelPayment = async (id) => {
+    setError('')
+    try {
+      await api.patch(`/payments/${id}/cancel`)
+      setNotice('Pending payment cancelled.')
+      loadPayments()
+      loadSummary()
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to cancel payment.'))
+    }
+  }
+
+  const handleExportCsv = async () => {
+    setError('')
+    try {
+      const { data } = await api.get('/payments/export.csv', {
+        params: {
+          ...(payStatusFilter ? { status: payStatusFilter } : {}),
+          ...getWorkspaceClusterParams(activeWorkspace),
+        },
+        responseType: 'blob',
+      })
+      const url = URL.createObjectURL(data)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'kaira-payroll.csv'
+      link.click()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to export payroll.'))
+    }
+  }
+
   const handleCreatePayment = async (e) => {
     e.preventDefault()
     setSavingPay(true)
     setError('')
     try {
       const body = {
-        artisan: payForm.artisan,
         cluster: payForm.cluster,
         periodStart: payForm.periodStart,
         periodEnd: payForm.periodEnd,
         paymentType: payForm.paymentType,
         notes: payForm.notes.trim() || undefined,
       }
+      if (!bulkMode) body.artisan = payForm.artisan
       if (payForm.grossAmount !== '') body.grossAmount = Number(payForm.grossAmount)
       if (payForm.deductions !== '') body.deductions = Number(payForm.deductions)
-      await api.post('/payments', body)
-      setNotice('Payment record created.')
+      if (bulkMode) {
+        const { data } = await api.post('/payments/bulk', body)
+        const result = data?.data
+        setNotice(
+          `${result?.created || 0} payment(s) created; ${result?.failed || 0} failed.` +
+            (result?.results?.some((item) => !item.success)
+              ? ` ${result.results.filter((item) => !item.success).map((item) => item.message).join(' ')}`
+              : '')
+        )
+      } else {
+        await api.post('/payments', body)
+        setNotice('Payment record created.')
+      }
       setShowPayModal(false)
+      setBulkMode(false)
       setPayForm({ artisan: '', cluster: '', periodStart: '', periodEnd: '', paymentType: 'ATTENDANCE_WAGE', grossAmount: '', deductions: '0', notes: '' })
       loadPayments()
       loadSummary()
@@ -478,13 +544,43 @@ export default function PaymentsPage() {
                 </button>
               )}
               {tab === 'payments' && (
-                <button
-                  type="button"
-                  className="kt-btn kt-btn-primary"
-                  onClick={() => setShowPayModal(true)}
-                >
-                  + Calculate Payment
-                </button>
+                <>
+                  <button type="button" className="kt-btn kt-btn-secondary" onClick={handleExportCsv}>
+                    Export CSV
+                  </button>
+                  {canGeneratePayroll && (
+                    <button
+                      type="button"
+                      className="kt-btn kt-btn-secondary"
+                      onClick={() => {
+                        setBulkMode(true)
+                        const selectedCluster =
+                          activeWorkspace?.id && activeWorkspace.id !== DEFAULT_WORKSPACE_ID
+                            ? activeWorkspace.id
+                            : clusters[0]?._id || ''
+                        setPayForm((form) => ({
+                          ...form,
+                          cluster: form.cluster || selectedCluster,
+                        }))
+                        setShowPayModal(true)
+                      }}
+                    >
+                      Bulk Payroll
+                    </button>
+                  )}
+                  {canManageWageRates && (
+                    <button
+                      type="button"
+                      className="kt-btn kt-btn-primary"
+                      onClick={() => {
+                        setBulkMode(false)
+                        setShowPayModal(true)
+                      }}
+                    >
+                      + Calculate Payment
+                    </button>
+                  )}
+                </>
               )}
             </div>
           )
@@ -595,7 +691,11 @@ export default function PaymentsPage() {
                       </td>
                       <td className="kt-mono">
                         {p.presentDays}d · {p.halfDays}hd
-                        <span className="kt-cell-sub">{Math.round((p.totalNetMinutes || 0) / 60)}h net</span>
+                        <span className="kt-cell-sub">
+                          {p.paymentType === 'PIECE_RATE'
+                            ? `${(p.productionAllocations || []).reduce((total, item) => total + item.quantity, 0)} QC-approved units`
+                            : `${Math.round((p.totalNetMinutes || 0) / 60)}h net`}
+                        </span>
                       </td>
                       <td className="kt-mono">{formatCurrency(p.grossAmount)}</td>
                       <td className="kt-mono" style={{ fontWeight: 600 }}>
@@ -608,13 +708,22 @@ export default function PaymentsPage() {
                         <td>
                           <div className="kt-actions">
                             {p.status === 'PENDING' && (
-                              <button
-                                type="button"
-                                className="kt-btn kt-btn-brass kt-btn-sm"
-                                onClick={(e) => handleApprove(p._id, e)}
-                              >
-                                Approve
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  className="kt-btn kt-btn-brass kt-btn-sm"
+                                  onClick={(e) => handleApprove(p._id, e)}
+                                >
+                                  Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  className="kt-btn kt-btn-danger kt-btn-sm"
+                                  onClick={() => handleCancelPayment(p._id)}
+                                >
+                                  Cancel
+                                </button>
+                              </>
                             )}
                             {p.status === 'APPROVED' && (
                               <button
@@ -700,17 +809,17 @@ export default function PaymentsPage() {
       {/* Create Payment Modal */}
       <Modal
         open={showPayModal}
-        title="Calculate & Create Payment"
-        subtitle="Attendance records for the period will be fetched automatically."
+        title={bulkMode ? 'Generate Bulk Payroll' : 'Calculate & Create Payment'}
+        subtitle={bulkMode ? 'Generate a payment for every active artisan in the selected cluster.' : 'Attendance records or QC-approved production quantities will be fetched automatically.'}
         size="lg"
         onClose={() => setShowPayModal(false)}
         footer={
           <>
-            <button type="button" className="kt-btn kt-btn-secondary" onClick={() => setShowPayModal(false)}>
+            <button type="button" className="kt-btn kt-btn-secondary" onClick={() => { setShowPayModal(false); setBulkMode(false) }}>
               Cancel
             </button>
             <button type="submit" form="pay-form" className="kt-btn kt-btn-primary" disabled={savingPay}>
-              {savingPay ? 'Creating…' : 'Create Payment'}
+              {savingPay ? 'Creating…' : bulkMode ? 'Generate Payroll' : 'Create Payment'}
             </button>
           </>
         }
@@ -730,7 +839,7 @@ export default function PaymentsPage() {
               ))}
             </select>
           </div>
-          <div className="kt-field">
+          {!bulkMode && <div className="kt-field">
             <label>Artisan *</label>
             <select
               className="kt-select"
@@ -746,7 +855,7 @@ export default function PaymentsPage() {
                 </option>
               ))}
             </select>
-          </div>
+          </div>}
           <div className="kt-field">
             <label>Period Start *</label>
             <input

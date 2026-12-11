@@ -2,12 +2,18 @@ import { after, before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import { createApp } from '../src/app.js';
 import { connectDB, disconnectDB } from '../src/config/db.js';
 import { Artisan } from '../src/models/artisan.model.js';
 import { ArtisanAttendance } from '../src/models/artisanAttendance.model.js';
 import { Cluster } from '../src/models/cluster.model.js';
 import { PaymentRecord } from '../src/models/paymentRecord.model.js';
+import { PaymentProductionAllocation } from '../src/models/paymentRecord.model.js';
+import { ProductionBatch } from '../src/models/productionBatch.model.js';
+import { ProductionPlan } from '../src/models/productionPlan.model.js';
+import { ProductionProgress } from '../src/models/productionProgress.model.js';
+import { QCInspection } from '../src/models/qcInspection.model.js';
 import { WageRate } from '../src/models/wageRate.model.js';
 import { User } from '../src/models/user.model.js';
 
@@ -55,6 +61,11 @@ describe('Payment System End-to-End Tests', () => {
     if (server) await new Promise((resolve) => server.close(resolve));
     await Promise.all([
       PaymentRecord.deleteMany({}),
+      PaymentProductionAllocation.deleteMany({}),
+      ProductionProgress.deleteMany({}),
+      QCInspection.deleteMany({}),
+      ProductionBatch.deleteMany({}),
+      ProductionPlan.deleteMany({}),
       WageRate.deleteMany({}),
       ArtisanAttendance.deleteMany({}),
       Artisan.deleteMany({}),
@@ -67,6 +78,11 @@ describe('Payment System End-to-End Tests', () => {
   beforeEach(async () => {
     await Promise.all([
       PaymentRecord.deleteMany({}),
+      PaymentProductionAllocation.deleteMany({}),
+      ProductionProgress.deleteMany({}),
+      QCInspection.deleteMany({}),
+      ProductionBatch.deleteMany({}),
+      ProductionPlan.deleteMany({}),
       WageRate.deleteMany({}),
       ArtisanAttendance.deleteMany({}),
       Artisan.deleteMany({}),
@@ -832,5 +848,184 @@ describe('Payment System End-to-End Tests', () => {
     assert.equal(summaryRes3.data.data.approved, 1);
     assert.equal(summaryRes3.data.data.paid, 2);
     assert.equal(summaryRes3.data.data.totalPaidAmount, 1000); // 2 × 500
+  });
+
+  it('11. Cancels only pending records and exports payroll CSV', async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const createRes = await apiRequest('/api/payments', {
+      method: 'POST',
+      token: financeToken,
+      body: {
+        artisan: artisan1._id.toString(),
+        cluster: clusterA._id.toString(),
+        periodStart: today,
+        periodEnd: today,
+        paymentType: 'BONUS',
+        grossAmount: 125,
+      },
+    });
+    const paymentId = createRes.data.data.payment._id;
+
+    const cancelRes = await apiRequest(`/api/payments/${paymentId}/cancel`, {
+      method: 'PATCH',
+      token: financeToken,
+    });
+    assert.equal(cancelRes.status, 200);
+    assert.equal(cancelRes.data.data.payment.status, 'CANCELLED');
+
+    const repeatCancel = await apiRequest(`/api/payments/${paymentId}/cancel`, {
+      method: 'PATCH',
+      token: financeToken,
+    });
+    assert.equal(repeatCancel.status, 409);
+
+    const csvRes = await fetch(`${baseUrl}/api/payments/export.csv?status=CANCELLED`, {
+      headers: { Authorization: `Bearer ${financeToken}` },
+    });
+    assert.equal(csvRes.status, 200);
+    assert.match(csvRes.headers.get('content-type'), /text\/csv/);
+    assert.match(await csvRes.text(), /CANCELLED/);
+  });
+
+  it('12. Bulk-generates payroll for active cluster artisans', async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    await apiRequest('/api/payments/wage-rates', {
+      method: 'POST',
+      token: managerToken,
+      body: {
+        cluster: clusterA._id.toString(),
+        rateType: 'DAILY',
+        rateAmount: 500,
+        effectiveFrom: today,
+      },
+    });
+
+    const response = await apiRequest('/api/payments/bulk', {
+      method: 'POST',
+      token: financeToken,
+      body: {
+        cluster: clusterA._id.toString(),
+        periodStart: today,
+        periodEnd: today,
+        paymentType: 'ATTENDANCE_WAGE',
+      },
+    });
+    assert.equal(response.status, 201, JSON.stringify(response.data));
+    assert.equal(response.data.data.created, 2);
+    assert.equal(response.data.data.failed, 0);
+  });
+
+  it('13. Allocates only QC-approved quantities and prevents reusing progress', async () => {
+    await PaymentRecord.init();
+    await PaymentProductionAllocation.init();
+    const today = new Date().toISOString().slice(0, 10);
+    const productId = new mongoose.Types.ObjectId();
+    const orderId = new mongoose.Types.ObjectId();
+    const plan = await ProductionPlan.create({
+      planNumber: `PAY-PLAN-${RUN_TAG}`,
+      order: orderId,
+      cluster: clusterA._id,
+      plannedStartDate: new Date(today),
+      plannedEndDate: new Date(today),
+      status: 'QC_APPROVED',
+      items: [{
+        product: productId,
+        productNameSnapshot: 'Piece Rate Product',
+        productCodeSnapshot: `PR${RUN_TAG.slice(-5)}`,
+        unit: 'piece',
+        orderedQuantity: 5,
+        remainingQuantity: 5,
+      }],
+      createdBy: managerUser._id,
+    });
+    const batch = await ProductionBatch.create({
+      batchNumber: `PAY-BATCH-${RUN_TAG}`,
+      productionPlan: plan._id,
+      order: orderId,
+      cluster: clusterA._id,
+      product: productId,
+      unit: 'piece',
+      plannedQuantity: 5,
+      remainingQuantity: 5,
+      status: 'QC_APPROVED',
+      scheduledStartDate: new Date(today),
+      scheduledEndDate: new Date(today),
+      createdBy: managerUser._id,
+    });
+    await ProductionProgress.create({
+      productionPlan: plan._id,
+      productionBatch: batch._id,
+      cluster: clusterA._id,
+      product: productId,
+      artisan: artisan1._id,
+      goodQuantityDelta: 4,
+      cumulativeBatchGoodQuantity: 4,
+      cumulativeBatchRejectedQuantity: 0,
+      recordedBy: managerUser._id,
+      createdAt: new Date(`${today}T09:00:00.000Z`),
+    });
+    await ProductionProgress.create({
+      productionPlan: plan._id,
+      productionBatch: batch._id,
+      cluster: clusterA._id,
+      product: productId,
+      artisan: artisan2._id,
+      goodQuantityDelta: 1,
+      cumulativeBatchGoodQuantity: 5,
+      cumulativeBatchRejectedQuantity: 0,
+      recordedBy: managerUser._id,
+      createdAt: new Date(`${today}T10:00:00.000Z`),
+    });
+    await QCInspection.create({
+      inspectionNumber: `PAY-QCI-${RUN_TAG}`,
+      productionBatch: batch._id,
+      product: productId,
+      cluster: clusterA._id,
+      inspector: adminUser._id,
+      inspectedQuantity: 5,
+      acceptedQuantity: 3,
+      rejectedQuantity: 2,
+      decision: 'APPROVED',
+      createdBy: adminUser._id,
+    });
+    await apiRequest('/api/payments/wage-rates', {
+      method: 'POST',
+      token: managerToken,
+      body: {
+        cluster: clusterA._id.toString(),
+        rateType: 'PIECE_RATE',
+        rateAmount: 20,
+        effectiveFrom: today,
+      },
+    });
+    assert.equal(await ProductionBatch.countDocuments({ cluster: clusterA._id, status: 'QC_APPROVED' }), 1);
+    assert.equal(await ProductionProgress.countDocuments({ productionBatch: batch._id }), 2);
+    assert.equal(await QCInspection.countDocuments({ productionBatch: batch._id, decision: 'APPROVED' }), 1);
+    const payload = {
+      artisan: artisan1._id.toString(),
+      cluster: clusterA._id.toString(),
+      periodStart: today,
+      periodEnd: today,
+      paymentType: 'PIECE_RATE',
+    };
+    const created = await apiRequest('/api/payments', {
+      method: 'POST',
+      token: financeToken,
+      body: payload,
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.data));
+    assert.equal(created.data.data.payment.grossAmount, 60);
+    assert.equal(created.data.data.payment.productionAllocations[0].quantity, 3);
+    assert.equal(
+      created.data.data.payment.productionAllocations[0].qcInspection._id,
+      (await QCInspection.findOne())._id.toString()
+    );
+
+    const reused = await apiRequest('/api/payments', {
+      method: 'POST',
+      token: financeToken,
+      body: { ...payload, periodStart: new Date(new Date(today).getTime() - 86400000).toISOString().slice(0, 10) },
+    });
+    assert.equal(reused.status, 409);
   });
 });

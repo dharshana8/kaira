@@ -25,16 +25,23 @@ kaira/
 │   │   ├── services/          # Business logic, state transitions & concurrency locks
 │   │   └── utils/             # AppError, JWT, validation, transaction fallback, attendance math
 │   └── tests/                 # Node built-in test runner suites (32 suites)
-└── client/                    # React 18 + Vite 5 + React Router 6 frontend (~30% complete)
-    ├── index.html
-    ├── package.json
-    ├── vite.config.js         # Proxies /api -> http://localhost:5000 (port 5173)
-    └── src/
-        ├── App.jsx            # Protected routing & module routes
-        ├── api/client.js      # Axios instance with Bearer token & 401 expiry event
-        ├── context/           # AuthContext (JWT session + Google OAuth PKCE/code flow)
-        ├── components/        # DashboardLayout & AppSidebarNav (collapsible cluster rail)
-        └── pages/             # Login, GoogleCallback, Overview, Orders, Production, Inventory, Procurement, Artisans, Attendance, QC, Payments
+├── client/                    # React 18 + Vite frontend
+│   ├── index.html
+│   ├── package.json
+│   ├── vite.config.js         # Proxies /api -> http://localhost:5000 (port 5173)
+│   └── src/
+│       ├── App.jsx            # Protected routing & module routes
+│       ├── api/client.js      # Axios instance with Bearer token & 401 expiry event
+│       ├── context/           # AuthContext (JWT session + Google OAuth PKCE/code flow)
+│       ├── components/        # DashboardLayout & AppSidebarNav (collapsible cluster rail)
+│       └── pages/             # Login, Overview, operational modules, Copilot, ML Insights
+└── ml_service/                # Python FastAPI + pandas + scikit-learn baselines
+    ├── requirements.txt
+    ├── app/
+    │   ├── main.py            # FastAPI health and analysis endpoints
+    │   ├── schemas.py         # Bounded request validation
+    │   └── forecasting.py     # Explainable ML baselines
+    └── tests/                 # Forecast and API tests
 ```
 
 ---
@@ -49,7 +56,7 @@ The backend combines **Milestones 1–7**, **Google OAuth 2.0 authentication**, 
 - `SUPER_ADMIN` — Full cross-cluster administration
 - `CLUSTER_MANAGER` — Scoped to assigned cluster operations
 - `ARTISAN` — Self-service profile, assigned tasks/batches, progress logging, check-in/out, breaks, and attendance correction requests (default registration role)
-- `QUALITY_INSPECTOR` — Read-only access across production, inventory, procurement, and attendance (full QC approval workflows reserved for Milestone 10)
+- `QUALITY_INSPECTOR` — Read access to production, QC inspections, and delivery history; can approve or reject QC batches
 - `FINANCE_MANAGER` — Read-only access to orders, customers, inventory, procurement, production, attendance; authorized to approve Purchase Orders
 
 #### Implemented API Modules (mounted in `backend/src/app.js`)
@@ -89,7 +96,7 @@ The backend combines **Milestones 1–7**, **Google OAuth 2.0 authentication**, 
    - **Production Batches (`/batches`)**: `ORIGINAL`, `REWORK`, and `REPLACEMENT` batches, batch-level material allocation and atomic conditional consumption (`POST /batches/:id/consume-materials`), and order status synchronization (`Order` moves to `PROCESSING` on batch start; plan moves to `QC_PENDING` when all non-cancelled batches finish).
    - **Artisan Assignments & Tasks (`/assignments`, `/tasks`)**: Assignment creation, reassignment (`PATCH /assignments/:id/reassign`), task creation, and status tracking.
    - **Append-Only Progress Ledger (`/batches/:id/progress`)**: Records `goodQuantityDelta`, `rejectedQuantityDelta`, and `reworkedQuantityDelta` with duplicate `submissionKey` protection and optimistic concurrency; `GET /api/production/reports/summary` provides cluster production summaries.
-   - *(Note: `QC_APPROVED` and `REWORK_REQUIRED` transitions intentionally return `403` until Milestone 10 Quality Control is built.)*
+   - QC status transitions are available only through the Quality Control module.
 
 8. **Artisan Attendance & Corrections (`/api/attendance`)** — *Milestone 8 (from GitHub `edd348d`)*
    - **Shift Policies (`/shift-policy/:clusterId`)**: Per-cluster schedule (`shiftStartTime`, `shiftEndTime`, `crossesMidnight` detection, `earlyCheckInBufferMinutes`, `graceMinutes`, `standardWorkMinutes`, `fullDayThresholdMinutes`, `halfDayThresholdMinutes`, `maxBreakMinutes`, `timezone`).
@@ -102,11 +109,35 @@ The backend combines **Milestones 1–7**, **Google OAuth 2.0 authentication**, 
      - Non-self manager/admin approval (`approve`), `reject`, artisan `cancel`, centralized guarded writer (`attendanceMutation.service.js`) with `__v` optimistic concurrency and leased `resolutionLock` fencing tokens.
      - Crash recovery & conflict resolution endpoints (`POST /corrections/:id/resolve-conflict`, `POST /corrections/:id/reconcile`).
 
+9. **Payroll & Payments (`/api/payments`)** — *Milestone 9*
+   - Effective-dated DAILY and HOURLY wage rates calculated from approved attendance.
+   - PIECE_RATE wages use M7 progress entries capped to QC-approved batch quantities, with a unique allocation ledger preventing duplicate payout and preserving batch/inspection traceability.
+   - Bulk payroll generation, payment history and summaries, CSV export, pending-only cancellation, and `PENDING → APPROVED → PAID` workflow.
+
+10. **Quality Control (`/api/quality-control`)** — *Milestone 10*
+   - Append-only inspection records with quantities, structured defects, inspector and date filters, and per-batch history.
+   - Batch approval/rework and plan approval guarded by batch QC state; final approval synchronizes order completion.
+
+11. **Delivery & Dispatch (`/api/deliveries`)** — *Milestone 10*
+   - Delivery records can only be created from QC-eligible orders.
+   - Carrier/tracking assignment, scheduling, dispatch, in-transit, delivered/failed outcomes, rescheduling, and an audit history.
+
+12. **AI Copilot (`/api/copilot`)** — *Milestone 11*
+   - `GET /insights` returns read-only summaries computed from cluster-scoped orders, inventory, production, payroll and QC records, with financial and operational fields filtered by role.
+   - `POST /chat` answers natural-language questions with Gemini using only the verified insight snapshot; it supports bounded in-session history, request throttling, and explicit upstream timeout/rate-limit errors.
+   - Gemini is optional and configured only on the backend with `GEMINI_API_KEY` and `GEMINI_MODEL`. No Copilot operation can modify ERP records.
+
+13. **ML Insights (`/api/ml-insights`)** — *Milestone 12*
+   - Authenticated, cluster-scoped demand and completed-sales estimates from up to 12 complete months of order data; sales values are actual completed-order totals, not order-book projections.
+   - Inventory warnings combine available stock, dated ISSUE movements, and known unreserved requirements from open orders. Consumption is not inferred when fewer than five movement days across 14 days are available.
+   - Production priorities are rule-based on order priority and due dates; optional advisory workload balancing uses assignment counts only. No records are changed.
+   - A separate FastAPI service uses scikit-learn linear regression for explainable, non-seasonal baselines and reports insufficient history. It does not claim model accuracy.
+
 ---
 
 ### B. Frontend (`client/`) — Complete ERP UI
 
-The React + Vite frontend implements the **authentication flow**, **Mosaic Lite-inspired workspace shell**, **interactive effects**, and **all 10 operational routes**:
+The React + Vite frontend implements the **authentication flow**, **Mosaic Lite-inspired workspace shell**, **interactive effects**, and the operational module routes:
 
 - **Authentication & Session (`src/context/AuthContext.jsx`, `src/pages/Login.jsx`, `src/pages/GoogleCallback.jsx`)**
   - Dual-mode Sign In / Register form (`/api/auth/login`, `/api/auth/register`).
@@ -123,17 +154,20 @@ The React + Vite frontend implements the **authentication flow**, **Mosaic Lite-
   - **Procurement (`ProcurementPage.jsx`)**: Purchase Orders (create, submit, approve with confetti, goods receipt, cancel) and Suppliers.
   - **Artisans & Clusters (`ArtisansPage.jsx`)**: Artisan registration, skills/employment status, and Cluster governance.
   - **Attendance (`AttendancePage.jsx`)**: Milestone 8 Artisan check-in/out & breaks, correction requests, manager approvals/rejections, and cluster Shift Policy editor.
-  - **Quality Control (`QualityControlPage.jsx`)** & **Payments (`PaymentsPage.jsx`)**: Live `QC_PENDING` queue (M10 readiness), 3D `Tilt` Kottravai Treasury card, PO financial approvals with confetti, and Milestone 9 payout readiness.
+  - **Quality Control (`QualityControlPage.jsx`)**: QC queue, inspection history and defect summaries, approval/rework workflows, and delivery eligibility.
+  - **Payments (`PaymentsPage.jsx`)**: Wage-rate configuration, attendance/piece-rate payroll, bulk generation, cancellation, CSV export, and payment approvals.
+  - **Delivery (`DeliveryPage.jsx`)**: Eligible order queue, delivery lifecycle actions, and delivery history.
+  - **AI Copilot (`CopilotPage.jsx`)**: Role-filtered live business insight cards, low-stock and defect summaries, suggested questions, and a Gemini-backed read-only chat.
+  - **ML Insights (`MLInsightsPage.jsx`)**: Actual-vs-estimated sales chart, per-product demand estimates, inventory warnings, ranked production priorities, and advisory workload suggestions with empty/error states.
 
 ---
 
-## 3. Implemented Additional Modules & Status
+## 3. Additional Integrations & Limitations
 
-- **Milestone 9 (`/api/payments`)**: Artisan piece-rate / attendance-linked wage calculation, approvals, and payout ledgers are implemented and mounted in `backend/src/app.js`.
-- **Milestone 10 (`/api/quality-control`, `/api/delivery-eligibility`)**: Quality Control inspections, `QC_APPROVED` / `REWORK_REQUIRED` transitions, and delivery eligibility checks are implemented and mounted in `backend/src/app.js`.
-- **Tamil/English Voice Assistant (`/api/voice`)**: Stateless multi-turn assistant supporting attendance check-in/out/breaks/corrections, production progress/tasks, payment summaries, QC status/inspections, inventory checks, and low-stock material requests (draft Purchase Orders).
-- **Procurement Suggestions (`/api/inventory/procurement-suggestions`)**: Auto-calculated reorder suggestions for low-stock materials, wired into `ProcurementPage.jsx`.
-- **M8 Phase 2 Test Suite (`backend/tests/attendancePhase2.test.js`)**: All 11 tests pass against local MongoDB.
+- **Tamil/English Voice Assistant (`/api/voice`)**: Stateless voice workflows cover attendance, production, payments, QC, inventory, and low-stock procurement requests. The global assistant UI is in `client/src/components/VoiceAssistant.jsx`; speech output uses browser TTS.
+- **Procurement Suggestions (`/api/inventory/procurement-suggestions`)**: Low-stock reorder suggestions appear in Procurement and can be used to draft a purchase order. Verify the selected cluster and supplier pricing before submitting.
+- **AI Copilot**: Configure `GEMINI_API_KEY` in the backend environment to enable natural-language answers; verified insight summaries remain available without a Gemini key. The default model is `gemini-3.5-flash-lite`.
+- **ML Insights**: Configure `ML_SERVICE_URL` and start the private FastAPI service; short or sparse histories return explicit insufficient-data results.
 
 ---
 
@@ -149,8 +183,20 @@ cd backend
 npm install
 cp .env.example .env   # Windows PowerShell: Copy-Item .env.example .env
 ```
-Edit `backend/.env` to set `MONGODB_URI`, a strong `JWT_SECRET` (32+ chars), and optionally `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_REDIRECT_URI=http://localhost:5173/auth/google/callback`.
+Edit `backend/.env` to set `MONGODB_URI`, a strong `JWT_SECRET` (32+ chars), and `ML_SERVICE_URL=http://127.0.0.1:8000`. Optionally configure `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=http://localhost:5173/auth/google/callback`, and `GEMINI_API_KEY`.
 
+### 2. ML Service Setup & Run
+```powershell
+cd ml_service
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Keep the ML service bound to loopback for local development. In a deployment, expose it only on a private network; the ML service is intended to be called through the authenticated Node API.
+
+### 3. Backend Run
 ```bash
 # Optional: seed initial Super Admin (requires SUPER_ADMIN_* in .env)
 npm run seed:super-admin
@@ -159,24 +205,35 @@ npm run seed:super-admin
 npm run dev
 ```
 
-### 2. Frontend Setup & Run
+### 4. Frontend Setup & Run
 ```bash
 cd client
 npm install
 npm run dev   # Starts Vite dev server on http://localhost:5173 with /api proxy -> :5000
 ```
 
-### 3. Verification Commands
+### 5. Verification Commands
 ```bash
 # Backend automated test suite (requires local MongoDB)
 cd backend
 npm test
+
+# Python ML service tests
+cd ml_service
+python -m pytest -q
 
 # Frontend production build
 cd client
 npm run build
 ```
 
-**Last Observed Verification Results:**
-- **Frontend (`cd client && npm run build`)**: Passed (`✓ 112 modules transformed`, `✓ built in 926ms`).
-- **Backend (`cd backend && npm test`)**: **152 / 155 passing** across **32 suites** (all Milestones 1–7, Google OAuth, and Milestone 8 Phase 1 tests pass; 3 tests in `tests/attendancePhase2.test.js` from `origin/main` `edd348d` fail as noted above).
+### M12 API
+- `GET /api/ml-insights?horizonDays=30|60|90&cluster=<id>` — Authenticated, role- and cluster-scoped forecasts and recommendations. The cluster parameter is optional; the server enforces the requester's data scope.
+- `GET http://127.0.0.1:8000/health` — ML service health.
+- `POST http://127.0.0.1:8000/analyze` — Internal ML analysis endpoint called by the backend; request data is validated and bounded.
+
+The internal `/analyze` request accepts `horizonDays`, `asOfDate`, `demandHistory` (per-product monthly quantities), `salesHistory` (monthly completed-order totals), `inventoryItems` (available stock, reorder targets, dated daily issues, and known unreserved order requirements), and `production` (`workItems` and current `artisans`). It returns `demandForecast`, `salesForecast`, `inventoryPrediction`, and `productionPlan`, including explicit `sufficientData` and explanatory method/reason fields. Pydantic rejects unsupported horizons, duplicate history periods, invalid quantities, and oversized histories.
+
+**Forecast limitations:** Demand and sales use ordinary least-squares linear regression over monthly buckets, require at least three observed months, and do not model seasonality, holidays, promotions, or sudden market changes. Inventory usage requires a minimum dated history; order-only requirements are reported separately. Production rankings do not include skill match, artisan capacity, or automatic assignment.
+
+**Latest verification:** serial backend suite `node --test --test-concurrency=1 tests/*.test.js` — **215/215 passed**; Python ML tests — **7/7 passed**; frontend production build passed (Vite emitted its existing large-chunk advisory); `git diff --check` passed.

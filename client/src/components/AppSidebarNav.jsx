@@ -4,7 +4,11 @@ export const KOTTRAVAI_SECTIONS = [
   {
     id: 'workspace',
     label: 'WORKSPACE',
-    items: [{ id: 'overview', label: 'Overview', icon: 'overview', path: '/overview' }],
+    items: [
+      { id: 'overview', label: 'Overview', icon: 'overview', path: '/overview' },
+      { id: 'copilot', label: 'AI Copilot', icon: 'copilot', path: '/copilot' },
+      { id: 'ml-insights', label: 'ML Insights', icon: 'ml-insights', path: '/ml-insights' },
+    ],
   },
   {
     id: 'operations',
@@ -14,6 +18,7 @@ export const KOTTRAVAI_SECTIONS = [
       { id: 'customers', label: 'Customers', icon: 'customers', path: '/customers' },
       { id: 'production', label: 'Production', icon: 'production', path: '/production' },
       { id: 'quality', label: 'Quality Control', icon: 'quality', path: '/quality-control' },
+      { id: 'delivery', label: 'Delivery', icon: 'delivery', path: '/delivery' },
     ],
   },
   {
@@ -59,6 +64,18 @@ function Icon({ name }) {
         <path d="M3.5 8.5 10 3.5l6.5 5V16a.5.5 0 0 1-.5.5h-3.5v-5h-5v5H4a.5.5 0 0 1-.5-.5z" {...p} />
       </>
     ),
+    copilot: (
+      <>
+        <path d="m10 2.5 1.6 5.2 5.2 1.6-5.2 1.6-1.6 5.2-1.6-5.2-5.2-1.6 5.2-1.6L10 2.5z" {...p} />
+        <path d="m15.5 2.5.7 2.3 2.3.7-2.3.7-.7 2.3-.7-2.3-2.3-.7 2.3-.7.7-2.3z" {...p} />
+      </>
+    ),
+    'ml-insights': (
+      <>
+        <path d="M3.5 16.5h13M5.5 14V9.5M10 14V5.5M14.5 14V7.5" {...p} />
+        <path d="m4.5 7.5 4-2 4 2.5 4-3" {...p} />
+      </>
+    ),
     orders: (
       <>
         <path d="M5 2.5h7l3.5 3.5v11a.5.5 0 0 1-.5.5H5a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5z" {...p} />
@@ -81,6 +98,13 @@ function Icon({ name }) {
       <>
         <path d="M10 2.75 15.75 5v4.5c0 3.6-2.45 6.45-5.75 7.75-3.3-1.3-5.75-4.15-5.75-7.75V5L10 2.75z" {...p} />
         <path d="M7.5 10.25 9.25 12l3.5-3.75" {...p} />
+      </>
+    ),
+    delivery: (
+      <>
+        <path d="M2.75 6h9v7.5h-9zM11.75 8.5h3l2.5 2.5v2.5h-5.5" {...p} />
+        <circle cx="6" cy="14.5" r="1.5" {...p} />
+        <circle cx="14" cy="14.5" r="1.5" {...p} />
       </>
     ),
     inventory: (
