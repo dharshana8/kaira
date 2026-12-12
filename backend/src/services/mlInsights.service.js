@@ -23,7 +23,7 @@ const PRODUCTION_READ_ROLES = new Set([
 const OPEN_ORDER_STATUSES = ['PENDING', 'CONFIRMED', 'PROCESSING'];
 const ACTIVE_ASSIGNMENT_STATUSES = ['ASSIGNED', 'ACCEPTED', 'IN_PROGRESS'];
 const MAX_SOURCE_RECORDS = 500;
-const ML_TIMEOUT_MS = 10000;
+const ML_TIMEOUT_MS = 55000;
 
 function idString(value) {
   return value == null ? '' : value.toString();
@@ -502,7 +502,7 @@ async function callMlService(payload, serviceUrl, fetchFn) {
     throw new AppError(
       response.status === 422
         ? 'ML insights service rejected the prepared data.'
-        : 'ML insights service could not complete this analysis.',
+        : `ML insights service returned HTTP ${response.status}.`,
       response.status === 422 ? 502 : 503
     );
   }
