@@ -166,13 +166,18 @@ export default function DashboardLayout() {
       .catch((err) => {
         if (!cancelled) {
           setLowStockCount(0)
-          setStockError(extractErrorMessage(err, 'Failed to load low-stock summary.'))
+          const msg = extractErrorMessage(err, 'Failed to load low-stock summary.')
+          if (user?.role === 'ARTISAN' && msg.toLowerCase().includes('artisan profile not found')) {
+            setStockError('')
+          } else {
+            setStockError(msg)
+          }
         }
       })
     return () => {
       cancelled = true
     }
-  }, [activeWorkspace?.id])
+  }, [activeWorkspace?.id, user?.role])
 
   const handleNavigate = (item) => {
     if (item?.path) {

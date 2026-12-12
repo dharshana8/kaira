@@ -13,6 +13,7 @@ export default function Overview() {
 
   const [loading, setLoading] = useState(true)
   const [dashboardError, setDashboardError] = useState('')
+  const [needsArtisanProfile, setNeedsArtisanProfile] = useState(false)
   const [metrics, setMetrics] = useState({
     totalOrders: null,
     activeBatches: null,
@@ -35,6 +36,27 @@ export default function Overview() {
     async function loadOverview() {
       setLoading(true)
       setDashboardError('')
+      setNeedsArtisanProfile(false)
+
+      if (isArtisan) {
+        try {
+          const { data: meRes } = await api.get('/artisans/me')
+          if (!meRes?.data?.artisan) {
+            if (!cancelled) {
+              setNeedsArtisanProfile(true)
+              setMetrics(next)
+              setLoading(false)
+            }
+            return
+          }
+        } catch (err) {
+          if (!cancelled) {
+            setDashboardError(extractErrorMessage(err, 'Failed to load your artisan profile.'))
+            setLoading(false)
+          }
+          return
+        }
+      }
       const next = {
         totalOrders: null,
         activeBatches: null,
@@ -271,12 +293,21 @@ export default function Overview() {
           }
         >
           {isArtisan
-            ? 'Open Shift Attendance'
+            ? needsArtisanProfile
+              ? 'Complete Artisan Profile'
+              : 'Open Shift Attendance'
             : isQualityInspector
               ? 'Review Quality Queue'
               : `Review Orders · ${metrics.totalOrders ?? '—'}`}
         </button>
       </header>
+
+      {needsArtisanProfile && (
+        <AlertBanner
+          tone="info"
+          message="Welcome! Complete your Artisan profile in Attendance & Shifts to link your cluster and unlock check-ins and assignments."
+        />
+      )}
 
       {dashboardError && (
         <AlertBanner tone="error" message={`Some dashboard data could not be loaded. ${dashboardError}`} />
