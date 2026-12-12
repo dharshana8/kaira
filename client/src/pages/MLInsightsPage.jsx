@@ -90,7 +90,7 @@ export default function MLInsightsPage() {
     let cancelled = false
     setLoading(true)
     setError('')
-    api.get('/ml-insights', { params })
+    api.get('/ml-insights', { params, timeout: 60000 })
       .then(({ data }) => {
         if (!cancelled) setInsights(data?.data || null)
       })
